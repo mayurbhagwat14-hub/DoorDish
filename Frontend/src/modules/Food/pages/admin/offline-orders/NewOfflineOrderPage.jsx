@@ -1858,20 +1858,22 @@ export default function NewOfflineOrderPage() {
             </div>
           </div>
 
-          <div className="border-t border-slate-200 pt-4 flex items-center justify-between gap-3">
+          {/* Stack on mobile so the Place Order button never overflows off-screen */}
+          <div className="border-t border-slate-200 pt-4 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
             <Button
               variant="outline"
               disabled={placingOrder}
               onClick={() => setCurrentStep(4)}
-              className="border-slate-200 text-slate-600"
+              className="w-full sm:w-auto border-slate-200 text-slate-600"
             >
               Back to Delivery Fee
             </Button>
 
             <Button
+              type="button"
               disabled={placingOrder}
               onClick={handlePlaceOrder}
-              className="bg-orange-600 hover:bg-orange-700 text-white font-bold px-6 shadow-sm shadow-orange-600/30"
+              className="w-full sm:w-auto bg-orange-600 hover:bg-orange-700 text-white font-bold px-6 shadow-sm shadow-orange-600/30"
             >
               {placingOrder ? (
                 <>
