@@ -499,7 +499,7 @@ export default function NewOfflineOrderPage() {
         deliveryFee: effectiveDeliveryFee,
         autoAccept: autoConfirmOrder,
         confirmImmediately: autoConfirmOrder,
-        zoneId: selectedRestaurant?.zoneId || undefined,
+        zoneId: selectedRestaurant?.zoneId?._id || selectedRestaurant?.zoneId || undefined,
         deliveryAddress: {
           name: customerForm.name.trim(),
           phone: customerForm.phone.trim(),

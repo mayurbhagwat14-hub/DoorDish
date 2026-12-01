@@ -541,12 +541,13 @@ export async function createOrder(userId, dto) {
       : null;
 
   // Always prefer restaurant GPS zone over client/restaurant.zoneId (prevents cross-city dispatch).
-  const resolvedOrderZoneId = restaurantGpsZoneId
+  const rawDtoZoneId = dto.zoneId?._id || dto.zoneId;
+  const resolvedOrderZoneId = restaurantGpsZoneId && mongoose.Types.ObjectId.isValid(String(restaurantGpsZoneId))
     ? new mongoose.Types.ObjectId(restaurantGpsZoneId)
-    : restaurant.zoneId
+    : restaurant.zoneId && mongoose.Types.ObjectId.isValid(String(restaurant.zoneId))
       ? new mongoose.Types.ObjectId(restaurant.zoneId)
-      : dto.zoneId
-        ? new mongoose.Types.ObjectId(dto.zoneId)
+      : rawDtoZoneId && mongoose.Types.ObjectId.isValid(String(rawDtoZoneId))
+        ? new mongoose.Types.ObjectId(String(rawDtoZoneId))
         : undefined;
 
   const order = new FoodOrder({
@@ -3612,12 +3613,13 @@ export async function createOfflineOrderAdmin(adminId, dto) {
     restaurantLat != null && restaurantLng != null
       ? await detectZoneIdForPoint(restaurantLat, restaurantLng)
       : null;
-  const resolvedOrderZoneId = restaurantGpsZoneId
+  const rawDtoZoneId = dto.zoneId?._id || dto.zoneId;
+  const resolvedOrderZoneId = restaurantGpsZoneId && mongoose.Types.ObjectId.isValid(String(restaurantGpsZoneId))
     ? new mongoose.Types.ObjectId(restaurantGpsZoneId)
-    : restaurant.zoneId
+    : restaurant.zoneId && mongoose.Types.ObjectId.isValid(String(restaurant.zoneId))
       ? new mongoose.Types.ObjectId(restaurant.zoneId)
-      : dto.zoneId
-        ? new mongoose.Types.ObjectId(dto.zoneId)
+      : rawDtoZoneId && mongoose.Types.ObjectId.isValid(String(rawDtoZoneId))
+        ? new mongoose.Types.ObjectId(String(rawDtoZoneId))
         : undefined;
 
   const order = new FoodOrder({
