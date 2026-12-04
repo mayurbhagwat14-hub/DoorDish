@@ -4,6 +4,7 @@ import { Outlet, useLocation, useNavigate, Navigate } from "react-router-dom"
 import { ArrowLeft, Loader2 } from "lucide-react"
 import AdminSidebar from "./AdminSidebar"
 import AdminNavbar from "./AdminNavbar"
+import AdminNotificationManager from "./AdminNotificationManager"
 import { API_BASE_URL } from "@food/api/config"
 import { adminAPI } from "@food/api"
 import { getCurrentUser, getModuleToken, setAuthData, getModuleRefreshToken } from "@food/utils/auth"
@@ -290,6 +291,8 @@ export default function AdminLayout() {
       `}>
         {/* Top Navbar */}
         <AdminNavbar onMenuClick={() => setSidebarOpen(!sidebarOpen)} />
+        {/* Global new-order ring + notification on every admin page */}
+        <AdminNotificationManager />
 
         {/* Backend disconnected banner */}
         {!API_BASE_URL && (

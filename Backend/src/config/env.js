@@ -24,6 +24,10 @@ export const config = {
     jwtRefreshSecret: process.env.JWT_REFRESH_SECRET,
     jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES || '15m',
     jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES || '7d',
+    // Admin panel sessions are long-lived (like zinzooX): admins should not have to log in repeatedly.
+    // The admin refresh token is also rotated on every refresh, so the window slides while the admin is active.
+    jwtAdminAccessExpiresIn: process.env.JWT_ADMIN_ACCESS_EXPIRES || '30d',
+    jwtAdminRefreshExpiresIn: process.env.JWT_ADMIN_REFRESH_EXPIRES || '90d',
 
     // OTP
     otpExpiry: process.env.OTP_EXPIRY || '5m',

@@ -140,7 +140,66 @@ export function getCurrentUser(module) {
  */
 export function isModuleAuthenticated(module) {
   const token = getModuleToken(module);
-  return !!token && !isTokenExpired(token);
+  if (token && !isTokenExpired(token)) return true;
+
+  // Admin panel: keep the admin signed in as long as the (long-lived, rotating)
+  // refresh token is still valid. The axios 401 interceptor / admin socket
+  // manager will silently fetch a fresh access token when needed.
+  if (module === "admin") {
+    const refreshToken = getModuleRefreshToken(module);
+    return !!refreshToken && !isTokenExpired(refreshToken);
+  }
+
+  return false;
+}
+
+/**
+ * Silently get a new access token for a module using its refresh token.
+ * Saves the new access token (and the rotated refresh token, if returned).
+ * Returns the new access token, or null if refresh was not possible.
+ * Only clears auth when the server explicitly rejects the refresh token.
+ */
+let _refreshInFlight = {};
+export async function refreshModuleAccessToken(module) {
+  if (_refreshInFlight[module]) return _refreshInFlight[module];
+
+  const refreshToken = getModuleRefreshToken(module);
+  if (!refreshToken) return null;
+
+  _refreshInFlight[module] = (async () => {
+    try {
+      const { API_BASE_URL } = await import("@food/api/config");
+      const base = String(API_BASE_URL || "/api/v1").replace(/\/$/, "");
+      const res = await fetch(`${base}/food/auth/refresh-token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 401 || res.status === 403) {
+          clearModuleAuth(module);
+          window.dispatchEvent(new CustomEvent("authRefreshFailed", { detail: { module } }));
+        }
+        return null;
+      }
+      const data = await res.json().catch(() => ({}));
+      const newAccessToken = data?.data?.accessToken || data?.accessToken;
+      const newRefreshToken = data?.data?.refreshToken || data?.refreshToken;
+      if (!newAccessToken) return null;
+      localStorage.setItem(`${module}_accessToken`, newAccessToken);
+      if (newRefreshToken && typeof newRefreshToken === "string") {
+        localStorage.setItem(`${module}_refreshToken`, newRefreshToken);
+      }
+      window.dispatchEvent(new CustomEvent("authRefreshed", { detail: { module, token: newAccessToken } }));
+      return newAccessToken;
+    } catch {
+      return null; // network error: keep the session, try again later
+    } finally {
+      delete _refreshInFlight[module];
+    }
+  })();
+
+  return _refreshInFlight[module];
 }
 
 /**

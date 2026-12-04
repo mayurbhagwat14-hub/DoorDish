@@ -13,6 +13,24 @@ export const signRefreshToken = (payload) => {
     });
 };
 
+// Long-lived tokens for the admin panel (ADMIN / SUB_ADMIN) so admins stay logged in.
+export const isAdminRole = (role) => {
+    const r = String(role || '').toUpperCase();
+    return r === 'ADMIN' || r === 'SUB_ADMIN';
+};
+
+export const signAdminAccessToken = (payload) => {
+    return jwt.sign(payload, config.jwtAccessSecret, {
+        expiresIn: config.jwtAdminAccessExpiresIn
+    });
+};
+
+export const signAdminRefreshToken = (payload) => {
+    return jwt.sign(payload, config.jwtRefreshSecret, {
+        expiresIn: config.jwtAdminRefreshExpiresIn
+    });
+};
+
 export const verifyAccessToken = (token) => {
     return jwt.verify(token, config.jwtAccessSecret);
 };

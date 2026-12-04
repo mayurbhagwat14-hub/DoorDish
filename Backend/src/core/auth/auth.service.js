@@ -10,7 +10,13 @@ import { findRestaurantByPhone } from "../../modules/food/restaurant/services/re
 import { FoodReferralSettings } from "../../modules/food/admin/models/referralSettings.model.js";
 import { FoodReferralLog } from "../../modules/food/admin/models/referralLog.model.js";
 import { createOrUpdateOtp, verifyOtp, shouldUseStaticOtp } from "../otp/otp.service.js";
-import { signAccessToken, signRefreshToken } from "./token.util.js";
+import {
+  signAccessToken,
+  signRefreshToken,
+  signAdminAccessToken,
+  signAdminRefreshToken,
+  isAdminRole,
+} from "./token.util.js";
 import { FoodRefreshToken } from "../refreshTokens/refreshToken.model.js";
 import { ValidationError, AuthError } from "./errors.js";
 import { config } from "../../config/env.js";
@@ -365,10 +371,11 @@ export const adminLogin = async (email, password, fcmToken = null, platform = "w
 
   const payload = { userId: admin._id.toString(), role };
 
-  const accessToken = signAccessToken(payload);
-  const refreshToken = signRefreshToken(payload);
+  // Admin sessions are long-lived so the admin does not have to log in again and again.
+  const accessToken = signAdminAccessToken(payload);
+  const refreshToken = signAdminRefreshToken(payload);
 
-  const ttlMs = ms(config.jwtRefreshExpiresIn || "7d");
+  const ttlMs = ms(config.jwtAdminRefreshExpiresIn || "90d");
   const expiresAt = new Date(Date.now() + ttlMs);
 
   await FoodRefreshToken.create({
@@ -1148,6 +1155,34 @@ export const refreshAccessToken = async (token) => {
     if (!u || u.isActive === false) {
       throw new AuthError("User account is deactivated");
     }
+  }
+
+  // Admin panel: long-lived access token + rotated (sliding) refresh token,
+  // so an admin who keeps using the panel effectively never gets logged out.
+  if (isAdminRole(payload?.role)) {
+    const admin = await FoodAdmin.findById(payload.userId).select("isActive").lean();
+    if (!admin || admin.isActive === false) {
+      throw new AuthError("Your account has been disabled. Contact the administrator.");
+    }
+
+    const tokenPayload = { userId: payload.userId, role: payload.role };
+    const newAccessToken = signAdminAccessToken(tokenPayload);
+    const newRefreshToken = signAdminRefreshToken(tokenPayload);
+    const ttlMs = ms(config.jwtAdminRefreshExpiresIn || "90d");
+
+    await FoodRefreshToken.create({
+      userId: payload.userId,
+      token: newRefreshToken,
+      expiresAt: new Date(Date.now() + ttlMs),
+    });
+
+    // Remove the old refresh token after a short grace period, so parallel
+    // requests / other open admin tabs that still hold it don't get logged out.
+    setTimeout(() => {
+      FoodRefreshToken.deleteOne({ token }).catch(() => {});
+    }, 60 * 1000);
+
+    return { accessToken: newAccessToken, refreshToken: newRefreshToken };
   }
 
   const newAccessToken = signAccessToken({

@@ -514,12 +514,17 @@ export async function notifyAdminNewOrder(orderDoc) {
     const orderDisplayId = orderDoc.order_id || orderDoc._id?.toString?.() || "";
     const totalAmount = orderDoc.pricing?.total ?? orderDoc.payment?.amountDue ?? 0;
     
-    let restaurantName = orderDoc.restaurantId?.name || "";
+    // Restaurant model field is `restaurantName` (keep `name` as a fallback).
+    let restaurantName =
+      orderDoc.restaurantId?.restaurantName || orderDoc.restaurantId?.name || "";
     if (!restaurantName && orderDoc.restaurantId) {
       try {
         const { FoodRestaurant } = await import("../../restaurant/models/restaurant.model.js");
-        const rDoc = await FoodRestaurant.findById(orderDoc.restaurantId).select("name").lean();
-        if (rDoc?.name) restaurantName = rDoc.name;
+        const restaurantObjectId = orderDoc.restaurantId?._id || orderDoc.restaurantId;
+        const rDoc = await FoodRestaurant.findById(restaurantObjectId)
+          .select("restaurantName name")
+          .lean();
+        restaurantName = rDoc?.restaurantName || rDoc?.name || "";
       } catch {}
     }
 
@@ -531,6 +536,10 @@ export async function notifyAdminNewOrder(orderDoc) {
       io.to(rooms.admin()).emit("admin_new_order", {
         orderId: orderDoc._id?.toString?.() || "",
         orderDisplayId,
+        restaurantName,
+        totalAmount,
+        paymentMethod: orderDoc.payment?.method || "",
+        createdAt: orderDoc.createdAt || new Date(),
         order: orderDoc,
       });
     }

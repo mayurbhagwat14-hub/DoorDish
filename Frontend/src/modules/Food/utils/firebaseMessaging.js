@@ -1418,6 +1418,24 @@ function showForegroundNotification(payload = {}) {
     window.dispatchEvent(new CustomEvent("delivery-wallet-refresh"));
   }
 
+  // Admin panel: new-order pushes are handled by AdminNotificationManager
+  // (single silaiwala ringtone + toast + notification, de-duplicated with the
+  // socket event). Don't play a second, different sound/toast here.
+  const isAdminPage =
+    typeof window !== "undefined" && String(window.location?.pathname || "").startsWith("/admin");
+  if (isAdminPage && (notificationType === "new_order" || notificationType === "order_created")) {
+    window.dispatchEvent(
+      new CustomEvent("adminPushNewOrder", {
+        detail: {
+          orderId: payload?.data?.orderMongoId || payload?.data?.orderId || "",
+          title,
+          body,
+        },
+      }),
+    );
+    return;
+  }
+
   playPushSound(payload);
   showNotificationToast({ title, message: body });
 

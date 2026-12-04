@@ -1322,6 +1322,7 @@ export async function cancelOrder(orderId, userId, reason, refundDestination = "
       };
       io.to(rooms.user(userId)).emit("order_status_update", payload);
       io.to(rooms.restaurant(order.restaurantId)).emit("order_status_update", payload);
+      io.to(rooms.admin()).emit("admin_order_status_update", payload);
     }
   } catch (err) {
     logger.warn(`cancelOrder socket emit failed: ${err?.message || err}`);
@@ -1567,6 +1568,8 @@ export async function updateOrderStatusRestaurant(
       console.log(`[DEBUG] Emitting order_status_update to rooms: ${restRoom}, ${userRoom}`);
       io.to(restRoom).emit("order_status_update", payload);
       io.to(userRoom).emit("order_status_update", payload);
+      // Let admin panel stop the new-order ring / refresh lists.
+      io.to(rooms.admin()).emit("admin_order_status_update", payload);
       
       // Notify assigned rider via socket if they exist
       const assignedRiderId = order.dispatch?.deliveryPartnerId;
@@ -3131,6 +3134,7 @@ export async function acceptOrderAdmin(orderId, adminId) {
       };
       io.to(rooms.restaurant(order.restaurantId)).emit("order_status_update", restaurantPayload);
       io.to(rooms.user(order.userId)).emit("order_status_update", userPayload);
+      io.to(rooms.admin()).emit("admin_order_status_update", restaurantPayload);
     }
   } catch (_) {}
 
@@ -3216,6 +3220,7 @@ export async function rejectOrderAdmin(orderId, reason, adminId) {
       };
       io.to(rooms.restaurant(order.restaurantId)).emit("order_status_update", restaurantPayload);
       io.to(rooms.user(order.userId)).emit("order_status_update", userPayload);
+      io.to(rooms.admin()).emit("admin_order_status_update", restaurantPayload);
     }
   } catch (_) {}
 
