@@ -121,6 +121,11 @@ export default function NewOfflineOrderPage() {
   const [deliveryCalculationError, setDeliveryCalculationError] = useState("")
   const [calculatedPricing, setCalculatedPricing] = useState(null)
 
+  // STEP 4: Restaurant commission for this order (restaurant default / % / fixed Rs.)
+  const [defaultCommission, setDefaultCommission] = useState(null)
+  const [commissionMode, setCommissionMode] = useState("default") // "default" | "percentage" | "amount"
+  const [commissionValue, setCommissionValue] = useState("")
+
   // STEP 5: Order Submission state
   const [placingOrder, setPlacingOrder] = useState(false)
   const [orderNote, setOrderNote] = useState("")
@@ -408,6 +413,7 @@ export default function NewOfflineOrderPage() {
       const dist = data.distanceKm != null ? Number(data.distanceKm) : null
 
       setCalculatedPricing(data.pricing || null)
+      setDefaultCommission(data.defaultCommission || null)
       setAutoCalculatedFee(fee)
       setDistanceKm(dist)
       setCustomDeliveryFee((prev) => (prev === "" ? String(fee) : prev))
@@ -451,6 +457,39 @@ export default function NewOfflineOrderPage() {
     return Math.max(0, cartSubtotal + effectiveDeliveryFee)
   }, [cartSubtotal, effectiveDeliveryFee, calculatedPricing])
 
+  // Commission is calculated on the restaurant item total (before platform markup),
+  // same as the backend.
+  const commissionBase = useMemo(() => {
+    const base = Number(calculatedPricing?.baseSubtotal ?? calculatedPricing?.subtotal ?? cartSubtotal)
+    return Number.isFinite(base) ? Math.max(0, base) : 0
+  }, [calculatedPricing, cartSubtotal])
+
+  const commissionError = useMemo(() => {
+    if (commissionMode === "default") return ""
+    if (commissionValue === "" || isNaN(Number(commissionValue))) return "Enter the commission value"
+    const v = Number(commissionValue)
+    if (v < 0) return "Commission cannot be negative"
+    if (commissionMode === "percentage" && v > 100) return "Percentage cannot be more than 100%"
+    return ""
+  }, [commissionMode, commissionValue])
+
+  const commissionPreview = useMemo(() => {
+    const type = commissionMode === "default" ? defaultCommission?.type : commissionMode
+    const value = commissionMode === "default" ? Number(defaultCommission?.value) : Number(commissionValue)
+    if (!type || !Number.isFinite(value) || commissionError) {
+      return { amount: null, restaurantReceives: null, capped: false }
+    }
+    const raw = type === "percentage" ? (commissionBase * value) / 100 : value
+    const rounded = Math.round(raw * 100) / 100
+    const amount = Math.max(0, Math.min(rounded, commissionBase))
+    const packaging = Number(calculatedPricing?.packagingFee ?? 0) || 0
+    return {
+      amount,
+      restaurantReceives: Math.max(0, Math.round((commissionBase + packaging - amount) * 100) / 100),
+      capped: rounded > commissionBase,
+    }
+  }, [commissionMode, commissionValue, defaultCommission, commissionBase, calculatedPricing, commissionError])
+
   // STEP 5: Place the Order
   const handlePlaceOrder = async () => {
     if (!selectedRestaurant) {
@@ -471,6 +510,12 @@ export default function NewOfflineOrderPage() {
     if (!customerForm.houseFlat.trim() || !customerForm.city.trim()) {
       toast.error("Please enter the delivery address")
       setCurrentStep(3)
+      return
+    }
+
+    if (commissionError) {
+      toast.error(commissionError)
+      setCurrentStep(4)
       return
     }
 
@@ -513,6 +558,11 @@ export default function NewOfflineOrderPage() {
         },
         note: orderNote.trim(),
         restaurantNote: restaurantNote.trim(),
+        // Admin-set commission for this order; omitted => restaurant default rule
+        commissionOverride:
+          commissionMode !== "default"
+            ? { type: commissionMode, value: Number(commissionValue) }
+            : undefined,
       }
 
       const response = await adminAPI.createOfflineOrder(payload)
@@ -1629,6 +1679,118 @@ export default function NewOfflineOrderPage() {
                 </div>
               </div>
 
+              {/* Restaurant commission for this order */}
+              <div className="p-5 rounded-xl border border-slate-200 space-y-4 bg-slate-50/50">
+                <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200">
+                  <div>
+                    <span className="text-xs text-slate-500 uppercase tracking-wider font-semibold">
+                      Restaurant Commission
+                    </span>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Restaurant default:{" "}
+                      <strong className="text-slate-700">
+                        {defaultCommission
+                          ? defaultCommission.type === "percentage"
+                            ? `${defaultCommission.value}%`
+                            : formatINR(defaultCommission.value)
+                          : "as per restaurant setting"}
+                      </strong>
+                    </p>
+                  </div>
+                  {commissionMode !== "default" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setCommissionMode("default")
+                        setCommissionValue("")
+                      }}
+                      className="border-slate-200 text-slate-600 text-xs hover:bg-slate-100"
+                    >
+                      Reset to Default
+                    </Button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { mode: "default", label: "Restaurant Default" },
+                    { mode: "percentage", label: "Percentage (%)" },
+                    { mode: "amount", label: "Fixed Amount (₹)" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.mode}
+                      type="button"
+                      onClick={() => {
+                        setCommissionMode(opt.mode)
+                        if (opt.mode === "default") setCommissionValue("")
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                        commissionMode === opt.mode
+                          ? "bg-orange-600 text-white border-orange-600 shadow-sm"
+                          : "bg-white text-slate-700 border-slate-200 hover:border-orange-300 hover:bg-orange-50/50"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {commissionMode !== "default" && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-bold text-slate-800 uppercase tracking-wider">
+                      {commissionMode === "percentage" ? "Commission (%)" : "Commission Amount (₹)"}
+                    </label>
+                    <div className="relative max-w-xs">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-sm">
+                        {commissionMode === "percentage" ? "%" : "₹"}
+                      </span>
+                      <Input
+                        type="number"
+                        min="0"
+                        max={commissionMode === "percentage" ? "100" : undefined}
+                        step="0.01"
+                        placeholder={commissionMode === "percentage" ? "e.g. 15" : "e.g. 50"}
+                        value={commissionValue}
+                        onChange={(e) => setCommissionValue(e.target.value)}
+                        className="pl-7 h-10 border-orange-300 focus:border-orange-500 bg-white font-semibold text-slate-900"
+                      />
+                    </div>
+                    {commissionError && (
+                      <p className="text-xs text-red-600">{commissionError}</p>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-3 text-xs">
+                  <div className="rounded-lg bg-white border border-slate-200 p-3">
+                    <span className="text-slate-500 block">Restaurant item total</span>
+                    <span className="font-bold text-slate-800 text-sm">{formatINR(commissionBase)}</span>
+                  </div>
+                  <div className="rounded-lg bg-white border border-slate-200 p-3">
+                    <span className="text-slate-500 block">Commission (platform)</span>
+                    <span className="font-bold text-red-600 text-sm">
+                      {commissionPreview.amount != null ? `- ${formatINR(commissionPreview.amount)}` : "—"}
+                    </span>
+                  </div>
+                  <div className="rounded-lg bg-white border border-slate-200 p-3">
+                    <span className="text-slate-500 block">Restaurant receives</span>
+                    <span className="font-bold text-emerald-700 text-sm">
+                      {commissionPreview.restaurantReceives != null ? formatINR(commissionPreview.restaurantReceives) : "—"}
+                    </span>
+                  </div>
+                </div>
+                {commissionPreview.capped && (
+                  <p className="text-[11px] text-amber-700">
+                    Fixed commission is more than the restaurant item total, so it is capped at {formatINR(commissionBase)}.
+                  </p>
+                )}
+                <p className="text-[11px] text-slate-500">
+                  💡 Commission is taken from the restaurant's earning (not added to the customer bill). The restaurant will see this commission on this order.
+                </p>
+              </div>
+
               {/* Total preview */}
               <div className="p-4 rounded-xl bg-orange-50/60 border border-orange-200 flex justify-between items-center text-sm">
                 <div>
@@ -1804,6 +1966,23 @@ export default function NewOfflineOrderPage() {
               </div>
               <div className="text-[11px] text-slate-400 text-right mt-1">
                 Amount to be collected via Cash on Delivery
+              </div>
+              <div className="flex justify-between items-center text-xs text-slate-600 border-t border-dashed border-slate-200 pt-2 mt-2">
+                <span className="flex items-center gap-1.5">
+                  Restaurant Commission:
+                  {commissionMode !== "default" && (
+                    <span className="text-[10px] font-semibold text-orange-600 bg-orange-100 px-1.5 py-0.5 rounded">Custom</span>
+                  )}
+                </span>
+                <span className="font-semibold text-slate-800">
+                  {commissionPreview.amount != null
+                    ? `${formatINR(commissionPreview.amount)}${
+                        (commissionMode === "percentage" || (commissionMode === "default" && defaultCommission?.type === "percentage"))
+                          ? ` (${commissionMode === "default" ? defaultCommission?.value : commissionValue}%)`
+                          : ""
+                      }`
+                    : "As per restaurant setting"}
+                </span>
               </div>
             </div>
 
