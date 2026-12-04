@@ -13,8 +13,11 @@ import {
 } from "@food/utils/auth"
 
 const ORDERS_LINK = "/admin/food/orders/all"
-const DEDUPE_WINDOW_MS = 10000
-const FALLBACK_POLL_MS = 20000
+// Poll even when the socket is connected: in production (pm2 with
+// SOCKET_SEPARATE_SERVER=true) the API process may not be able to emit socket
+// events, so polling guarantees the admin still hears every new order.
+const POLL_MS = 15000
+const MAX_REMEMBERED_ORDERS = 500
 
 const isPendingStatus = (status) => {
   const s = String(status || "").toLowerCase()
@@ -34,7 +37,7 @@ async function getFreshAdminToken() {
  *  - rings (loops) + toast + browser notification on `admin_new_order`
  *  - stops ringing when the order is accepted/rejected/cancelled, or the admin
  *    clicks "View Order" / "Stop"
- *  - fallback polling while the socket is disconnected
+ *  - polling every 15s as a safety net (works even if socket events never arrive)
  *  - logs the admin out only when the refresh token is really rejected
  *
  * Other admin pages can react via window events:
@@ -47,7 +50,8 @@ export default function AdminNotificationManager() {
   navigateRef.current = navigate
 
   const socketRef = useRef(null)
-  const recentAlertsRef = useRef(new Map())
+  // Every order we already alerted for (socket, push or poll) - each order rings once.
+  const alertedIdsRef = useRef(new Set())
   const seenPollIdsRef = useRef(null)
 
   // Ask for browser-notification permission on the first click.
@@ -87,11 +91,13 @@ export default function AdminNotificationManager() {
     const alertNewOrder = (payload = {}) => {
       const orderId = String(payload.orderId || payload.orderMongoId || payload.order?._id || "")
       const key = orderId || `unknown-${Date.now()}`
-      const now = Date.now()
       if (orderId) {
-        const last = recentAlertsRef.current.get(orderId) || 0
-        if (now - last < DEDUPE_WINDOW_MS) return
-        recentAlertsRef.current.set(orderId, now)
+        if (alertedIdsRef.current.has(orderId)) return
+        alertedIdsRef.current.add(orderId)
+        if (alertedIdsRef.current.size > MAX_REMEMBERED_ORDERS) {
+          const oldest = alertedIdsRef.current.values().next().value
+          alertedIdsRef.current.delete(oldest)
+        }
       }
 
       const displayId = payload.orderDisplayId || payload.order?.order_id || orderId
@@ -151,9 +157,10 @@ export default function AdminNotificationManager() {
       window.dispatchEvent(new CustomEvent("adminDispatchUpdated", { detail: payload }))
     }
 
-    // Fallback: if the socket is down, poll the latest orders and ring for new pending ones.
+    // Safety net: poll the latest orders and ring for new pending ones (runs even
+    // when the socket is connected; already-alerted orders are skipped).
     const pollOnce = async () => {
-      if (disposed || socketRef.current?.connected) return
+      if (disposed) return
       try {
         const res = await adminAPI.getOrders({ page: 1, limit: 10 })
         const payload = res?.data?.data || res?.data || {}
@@ -196,8 +203,6 @@ export default function AdminNotificationManager() {
 
       socket.on("connect", () => {
         socket.emit("join-admin-orders")
-        // Socket is back - restart the poll baseline next time it drops.
-        seenPollIdsRef.current = null
       })
 
       socket.on("connect_error", async (err) => {
@@ -233,7 +238,8 @@ export default function AdminNotificationManager() {
     window.addEventListener("adminPushNewOrder", onPushNewOrder)
 
     connect()
-    pollTimer = setInterval(pollOnce, FALLBACK_POLL_MS)
+    pollOnce() // first run only records existing orders (baseline), no ring
+    pollTimer = setInterval(pollOnce, POLL_MS)
 
     return () => {
       disposed = true
