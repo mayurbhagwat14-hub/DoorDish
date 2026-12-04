@@ -211,6 +211,12 @@ export function toRestaurantFacingOrder(orderDoc) {
     0,
     Math.round((restaurantSubtotal + packagingFee) * 100) / 100,
   );
+  // Commission charged to the restaurant on this order and what it finally receives.
+  const restaurantCommission = Math.max(0, Number(pricing.restaurantCommission) || 0);
+  const restaurantNetEarning = Math.max(
+    0,
+    Math.round((restaurantTotal - restaurantCommission) * 100) / 100,
+  );
 
   const sanitizedUser = order.userId && typeof order.userId === 'object'
     ? {
@@ -260,6 +266,12 @@ export function toRestaurantFacingOrder(orderDoc) {
       deliveryFee: 0,
       platformFee: 0,
       total: restaurantTotal,
+      restaurantCommission: Math.round(restaurantCommission * 100) / 100,
+      restaurantCommissionType: pricing.restaurantCommissionType || null,
+      restaurantCommissionValue:
+        pricing.restaurantCommissionValue != null ? Number(pricing.restaurantCommissionValue) : null,
+      restaurantCommissionSource: pricing.restaurantCommissionSource || null,
+      restaurantNetEarning,
     },
     total: restaurantTotal,
     amount: restaurantTotal,

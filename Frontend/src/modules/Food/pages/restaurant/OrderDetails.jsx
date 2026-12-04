@@ -140,6 +140,19 @@ export default function OrderDetails() {
           // Restaurant view: never show customer payment-due as their bill
           const paidAmount = total
 
+          // Platform commission on this order and what the restaurant finally receives
+          const commission = Math.max(0, firstNumber(pricing.restaurantCommission) ?? 0)
+          const commissionType = pricing.restaurantCommissionType || null
+          const commissionValue = firstNumber(pricing.restaurantCommissionValue)
+          const commissionLabel =
+            commissionType === "percentage" && commissionValue != null
+              ? `Platform commission (${commissionValue}%)`
+              : commissionType === "amount"
+                ? "Platform commission (fixed)"
+                : "Platform commission"
+          const netEarning =
+            firstNumber(pricing.restaurantNetEarning) ?? Math.max(0, total - commission)
+
           const addressParts = [
             order.address?.street,
             order.address?.area,
@@ -252,7 +265,11 @@ export default function OrderDetails() {
               referralDiscount,
               total,
               paidAmount,
-              paymentStatus
+              paymentStatus,
+              commission,
+              commissionLabel,
+              commissionSetByAdmin: pricing.restaurantCommissionSource === "admin_override",
+              netEarning,
             },
             deliveryPartnerId: order.deliveryPartnerId || order.dispatch?.deliveryPartnerId || null,
             dispatchStatus: order.dispatch?.status || null,
@@ -526,6 +543,18 @@ export default function OrderDetails() {
       doc.setFontSize(10)
       doc.text("Amount Paid:", leftMargin, yPosition)
       doc.text(formatMoney(orderData.billing.paidAmount), pageWidth - rightMargin, yPosition, { align: "right" })
+      yPosition += 6
+    }
+
+    if (Number(orderData.billing.commission) > 0) {
+      doc.setFont("helvetica", "normal")
+      doc.setFontSize(10)
+      doc.text(`${orderData.billing.commissionLabel}:`, leftMargin, yPosition)
+      doc.text(`- ${formatMoney(orderData.billing.commission)}`, pageWidth - rightMargin, yPosition, { align: "right" })
+      yPosition += 6
+      doc.setFont("helvetica", "bold")
+      doc.text("Your Earning:", leftMargin, yPosition)
+      doc.text(formatMoney(orderData.billing.netEarning), pageWidth - rightMargin, yPosition, { align: "right" })
       yPosition += 6
     }
 
@@ -995,6 +1024,23 @@ export default function OrderDetails() {
               <div className="flex items-center justify-between mt-2">
                 <span className="text-sm text-gray-600">Amount paid</span>
                 <span className="text-sm font-medium text-gray-900">{formatMoney(orderData.billing.paidAmount)}</span>
+              </div>
+            )}
+            {Number(orderData.billing.commission) > 0 && (
+              <div className="mt-3 pt-3 border-t border-dashed border-gray-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-gray-600">
+                    {orderData.billing.commissionLabel}
+                    {orderData.billing.commissionSetByAdmin && (
+                      <span className="ml-2 px-1.5 py-0.5 bg-orange-100 text-orange-700 text-[10px] font-medium rounded">Set by admin</span>
+                    )}
+                  </span>
+                  <span className="text-sm text-red-600">- {formatMoney(orderData.billing.commission)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-gray-900">Your earning</span>
+                  <span className="text-sm font-semibold text-green-700">{formatMoney(orderData.billing.netEarning)}</span>
+                </div>
               </div>
             )}
           </div>
