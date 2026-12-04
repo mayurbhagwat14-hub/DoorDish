@@ -68,6 +68,12 @@ const pricingSchema = new mongoose.Schema(
         deliveryFee: { type: Number, default: 0, min: 0 },
         platformFee: { type: Number, default: 0, min: 0 },
         restaurantCommission: { type: Number, default: 0, min: 0 },
+        /** How the commission was set: 'percentage' of restaurant item total, or a fixed 'amount' (Rs.). */
+        restaurantCommissionType: { type: String, enum: ['percentage', 'amount'], default: undefined },
+        /** The % or Rs. value used for this order (snapshot). */
+        restaurantCommissionValue: { type: Number, min: 0, default: undefined },
+        /** 'rule' = restaurant's default commission; 'admin_override' = set by admin for this order. */
+        restaurantCommissionSource: { type: String, enum: ['rule', 'admin_override'], default: undefined },
         discount: { type: Number, default: 0, min: 0 },
         total: { type: Number, required: true, min: 0 },
         currency: { type: String, default: 'INR' },

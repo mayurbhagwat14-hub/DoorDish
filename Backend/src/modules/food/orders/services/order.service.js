@@ -3441,6 +3441,27 @@ export async function updateOrderStatusesAdmin(orderId, adminId, { orderStatus, 
 // ──────────────────────────────────────────────────────────────────────────────
 
 /**
+ * Validates the admin's per-order commission override for offline orders.
+ * Accepts { type: 'percentage' | 'amount', value: number }. Returns null when
+ * not provided (=> restaurant's default commission rule is used).
+ */
+function parseOfflineCommissionOverride(raw) {
+  if (raw == null || raw === "" || typeof raw !== "object") return null;
+  const type = String(raw.type || "").toLowerCase();
+  if (type !== "percentage" && type !== "amount") {
+    throw new ValidationError("Commission type must be 'percentage' or 'amount'");
+  }
+  const value = Number(raw.value);
+  if (!Number.isFinite(value) || value < 0) {
+    throw new ValidationError("Commission value must be a number of 0 or more");
+  }
+  if (type === "percentage" && value > 100) {
+    throw new ValidationError("Commission percentage cannot be more than 100%");
+  }
+  return { type, value: Math.round(value * 100) / 100 };
+}
+
+/**
  * Admin creates an order on behalf of a customer.
  * Payment = cash (COD). Uses the same order pipeline as online orders.
  */
@@ -3590,13 +3611,24 @@ export async function createOfflineOrderAdmin(adminId, dto) {
     deliveryAddress.location = toGeoJsonPoint(earningResolved.deliveryPoint);
   }
 
-  // Restaurant commission
-  const { commissionAmount: restaurantCommission } =
-    await foodTransactionService.getRestaurantCommissionSnapshot({
-      pricing: normalizedPricing,
-      restaurantId,
-    });
-  normalizedPricing.restaurantCommission = restaurantCommission || 0;
+  // Restaurant commission: admin can override it for this offline order
+  // (percentage of the restaurant's item total, or a fixed Rs. amount);
+  // otherwise the restaurant's default commission rule is used.
+  const commissionOverride = parseOfflineCommissionOverride(dto.commissionOverride);
+  const commissionResult = commissionOverride
+    ? foodTransactionService.computeRestaurantCommissionAmount(
+        Number(normalizedPricing.baseSubtotal ?? normalizedPricing.subtotal ?? 0) || 0,
+        { defaultCommission: commissionOverride },
+      )
+    : await foodTransactionService.getRestaurantCommissionSnapshot({
+        pricing: normalizedPricing,
+        restaurantId,
+      });
+  const restaurantCommission = commissionResult.commissionAmount || 0;
+  normalizedPricing.restaurantCommission = restaurantCommission;
+  normalizedPricing.restaurantCommissionType = commissionResult.commissionType;
+  normalizedPricing.restaurantCommissionValue = commissionResult.commissionValue;
+  normalizedPricing.restaurantCommissionSource = commissionOverride ? "admin_override" : "rule";
 
   const platformProfit = Math.max(
     0,
@@ -3832,10 +3864,29 @@ export async function calculateDeliveryFeeAdmin(dto) {
     }
   }
 
+  // Restaurant's default commission (shown in the offline-order form, where the
+  // admin can keep it or override it with a % or fixed Rs. amount).
+  let defaultCommission = null;
+  try {
+    const snap = await foodTransactionService.getRestaurantCommissionSnapshot({
+      pricing: fullPricing || { subtotal },
+      restaurantId,
+    });
+    defaultCommission = {
+      type: snap.commissionType,
+      value: snap.commissionValue,
+      amount: snap.commissionAmount,
+      baseAmount: snap.baseAmount,
+    };
+  } catch (err) {
+    logger.warn(`Failed to resolve default commission for admin preview: ${err?.message}`);
+  }
+
   return {
     distanceKm: distanceKm != null ? Math.round(distanceKm * 10) / 10 : null,
     deliveryFee,
     pricing: fullPricing,
+    defaultCommission,
     restaurantName: restaurant.restaurantName || "",
     restaurantLocation: rPoint || null,
     deliveryLocation: dPoint || null,

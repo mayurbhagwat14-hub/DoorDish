@@ -94,9 +94,12 @@ export async function createInitialTransaction(order) {
     const riderShare = order.riderEarning || 0;
     // Prefer commission already computed & stored on the order (source of truth for this order),
     // fallback to rule snapshot for older orders.
+    // An admin override (offline orders) is always used as-is, even when it is 0.
     const restaurantCommissionFromOrder = Number(order.pricing?.restaurantCommission);
+    const isAdminOverride = order.pricing?.restaurantCommissionSource === 'admin_override';
     const restaurantCommission =
-        Number.isFinite(restaurantCommissionFromOrder) && restaurantCommissionFromOrder > 0
+        Number.isFinite(restaurantCommissionFromOrder) &&
+        (restaurantCommissionFromOrder > 0 || isAdminOverride)
             ? restaurantCommissionFromOrder
             : (commissionAmount || 0);
     const baseSubtotal =
