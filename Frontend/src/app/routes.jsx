@@ -77,6 +77,30 @@ const FoodAdminRedirect = () => {
 };
 
 const AdminRouter = lazy(() => import('../modules/Food/components/admin/AdminRouter'))
+const LandingPage = lazy(() => import('../modules/landing/LandingPage'))
+
+const isNativeShell = () => {
+  if (typeof window === 'undefined') return false
+  const protocol = String(window.location?.protocol || '').toLowerCase()
+  const userAgent = String(window.navigator?.userAgent || '').toLowerCase()
+  return (
+    Boolean(window.flutter_inappwebview) ||
+    Boolean(window.ReactNativeWebView) ||
+    protocol === 'file:' ||
+    userAgent.includes(' wv') ||
+    userAgent.includes('; wv')
+  )
+}
+
+// Website visitors see the landing page; the mobile app webview goes straight to login.
+const RootLanding = () => {
+  if (isNativeShell()) return <Navigate to="/user/auth/login" replace />
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <LandingPage />
+    </Suspense>
+  )
+}
 
 const AppRoutes = () => {
   const location = useLocation()
@@ -137,7 +161,7 @@ const AppRoutes = () => {
           } />
 
           {/* Landing Page Redirect */}
-          <Route path="/" element={<Navigate to="/user/auth/login" replace />} />
+          <Route path="/" element={<RootLanding />} />
 
           {/* Handle root and other paths via FoodAppWrapper */}
           <Route path="/*" element={<FoodAppWrapper />} />
