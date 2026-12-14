@@ -53,6 +53,8 @@ export default function AdminNotificationManager() {
   // Every order we already alerted for (socket, push or poll) - each order rings once.
   const alertedIdsRef = useRef(new Set())
   const seenPollIdsRef = useRef(null)
+  // Orders we already alerted for as "no rider accepted - assign manually".
+  const manualAlertedIdsRef = useRef(new Set())
 
   // Ask for browser-notification permission on the first click.
   useEffect(() => {
@@ -153,8 +155,74 @@ export default function AdminNotificationManager() {
       window.dispatchEvent(new CustomEvent("adminOrderStatusChanged", { detail: payload }))
     }
 
+    // Auto-dispatch gave up: no nearby delivery partner accepted. Ring until the
+    // admin opens the order (or a rider gets assigned) so they assign one manually.
+    const alertManualAssign = (payload = {}) => {
+      const orderId = String(payload.orderMongoId || payload.orderId || "")
+      if (!orderId || manualAlertedIdsRef.current.has(orderId)) return
+      manualAlertedIdsRef.current.add(orderId)
+      if (manualAlertedIdsRef.current.size > MAX_REMEMBERED_ORDERS) {
+        const oldest = manualAlertedIdsRef.current.values().next().value
+        manualAlertedIdsRef.current.delete(oldest)
+      }
+
+      const key = `manual-${orderId}`
+      const displayId = payload.orderDisplayId || orderId
+      const title = "⚠️ No delivery partner accepted"
+      const description = [
+        `Order #${displayId}`,
+        payload.restaurantName || "",
+        payload.offeredCount ? `offered to ${payload.offeredCount} rider(s)` : "no rider nearby",
+        "assign manually",
+      ]
+        .filter(Boolean)
+        .join(" • ")
+      const link = `${ORDERS_LINK}?orderId=${encodeURIComponent(orderId)}`
+
+      adminOrderAlert.start({ id: key })
+      toast.warning(title, {
+        id: `admin-order-${key}`,
+        description,
+        duration: Infinity,
+        dismissible: false,
+        action: {
+          label: "Assign Rider",
+          onClick: () => {
+            adminOrderAlert.stop()
+            navigateRef.current(link)
+          },
+        },
+        cancel: {
+          label: "Stop",
+          onClick: () => adminOrderAlert.stop(),
+        },
+        onDismiss: () => adminOrderAlert.stop(key),
+      })
+      adminOrderAlert.notify(title, description, { tag: `admin-order-${key}`, targetUrl: link })
+      window.dispatchEvent(new CustomEvent("adminDispatchNeedsManual", { detail: payload }))
+    }
+
     const onDispatchUpdated = (payload = {}) => {
+      const status = String(payload.status || "").toLowerCase()
+      const orderId = String(payload.orderMongoId || payload.orderId || "")
+      if (orderId && (status === "assigned" || status === "accepted")) {
+        // A rider got the order: the "assign manually" alert is no longer needed.
+        adminOrderAlert.stop(`manual-${orderId}`)
+        toast.dismiss(`admin-order-manual-${orderId}`)
+      }
       window.dispatchEvent(new CustomEvent("adminDispatchUpdated", { detail: payload }))
+    }
+
+    // Safety net for the manual-assign alert (socket events may not reach the admin).
+    const pollManualAssign = async () => {
+      if (disposed) return
+      try {
+        const res = await adminAPI.getOrdersNeedingManualAssign()
+        const list = res?.data?.data?.orders ?? res?.data?.orders ?? []
+        if (Array.isArray(list)) list.forEach((o) => alertManualAssign(o))
+      } catch {
+        /* ignore - older backend or network error */
+      }
     }
 
     // Safety net: poll the latest orders and ring for new pending ones (runs even
@@ -219,6 +287,7 @@ export default function AdminNotificationManager() {
       socket.on("admin_order_status_update", onStatusUpdate)
       socket.on("order_status_update", onStatusUpdate)
       socket.on("admin_dispatch_updated", onDispatchUpdated)
+      socket.on("admin_dispatch_needs_manual", alertManualAssign)
     }
 
     // When the access token gets refreshed elsewhere (axios), use it for the socket too.
@@ -237,15 +306,26 @@ export default function AdminNotificationManager() {
     }
     window.addEventListener("adminPushNewOrder", onPushNewOrder)
 
+    const onPushDispatchManual = (e) => {
+      const d = e?.detail || {}
+      alertManualAssign({ orderId: d.orderId })
+    }
+    window.addEventListener("adminPushDispatchManual", onPushDispatchManual)
+
     connect()
     pollOnce() // first run only records existing orders (baseline), no ring
-    pollTimer = setInterval(pollOnce, POLL_MS)
+    pollManualAssign() // orders still waiting for a rider do ring on load
+    pollTimer = setInterval(() => {
+      pollOnce()
+      pollManualAssign()
+    }, POLL_MS)
 
     return () => {
       disposed = true
       clearInterval(pollTimer)
       window.removeEventListener("authRefreshed", onAuthRefreshed)
       window.removeEventListener("adminPushNewOrder", onPushNewOrder)
+      window.removeEventListener("adminPushDispatchManual", onPushDispatchManual)
       adminOrderAlert.stop()
       if (socketRef.current) {
         socketRef.current.removeAllListeners()

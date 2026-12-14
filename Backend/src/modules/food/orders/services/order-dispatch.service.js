@@ -8,6 +8,7 @@ import { ValidationError, NotFoundError } from '../../../../core/auth/errors.js'
 import { logger } from '../../../../utils/logger.js';
 import { getIO, rooms } from '../../../../config/socket.js';
 import { addOrderJob } from '../../../../queues/producers/order.producer.js';
+import { notifyAdminsSafely } from '../../../../core/notifications/firebase.service.js';
 import {
   buildDeliverySocketPayload,
   buildOrderIdentityFilter,
@@ -129,14 +130,23 @@ async function filterPartnersByCashLimit(partners = [], options = {}) {
     }));
 }
 
+/** A rider whose last GPS ping is older than this is not treated as "nearby". */
+const STALE_GPS_MS = 30 * 60 * 1000;
+
+/**
+ * Online, approved riders inside the restaurant's service zone whose live GPS is
+ * within `maxKm` of the restaurant, nearest first. Riders in another zone/city,
+ * riders without a recent GPS fix, and riders in `excludeIds` are never returned.
+ */
 async function listNearbyOnlineDeliveryPartners(
   restaurantId,
   {
-    maxKm = 15,
+    maxKm = 5,
     limit = 25,
     requiredAmount = 0,
     allowOverLimitFallback = true,
     zoneId = null,
+    excludeIds = [],
   } = {},
 ) {
   const rId = (restaurantId?._id || restaurantId).toString();
@@ -148,9 +158,14 @@ async function listNearbyOnlineDeliveryPartners(
     ? restaurant.location.coordinates
     : [null, null];
 
+  // Without the restaurant pin we cannot measure "nearby" at all.
+  if (rLat == null || rLng == null) {
+    logger.warn(`listNearbyOnlineDeliveryPartners: restaurant ${rId} has no GPS location; skipping partner search`);
+    return { restaurant: restaurant || null, partners: [] };
+  }
+
   // Prefer zone from restaurant GPS so a wrong restaurant.zoneId cannot leak cross-city.
-  const gpsZoneId =
-    rLat != null && rLng != null ? await detectZoneIdForPoint(rLat, rLng) : null;
+  const gpsZoneId = await detectZoneIdForPoint(rLat, rLng);
   const resolvedZoneId =
     gpsZoneId || String(zoneId || restaurant?.zoneId || '').trim() || null;
   const zoneDoc = resolvedZoneId ? await getActiveZoneById(resolvedZoneId) : null;
@@ -164,11 +179,7 @@ async function listNearbyOnlineDeliveryPartners(
   }
 
   // If restaurant pin is outside the resolved zone polygon, do not dispatch.
-  if (
-    rLat != null &&
-    rLng != null &&
-    !isPointInZonePolygon(rLat, rLng, zoneDoc.coordinates || [])
-  ) {
+  if (!isPointInZonePolygon(rLat, rLng, zoneDoc.coordinates || [])) {
     logger.warn(
       `listNearbyOnlineDeliveryPartners: restaurant ${rId} GPS outside zone ${resolvedZoneId}; skipping`,
     );
@@ -177,61 +188,51 @@ async function listNearbyOnlineDeliveryPartners(
 
   const allowedStatuses =
     process.env.NODE_ENV === 'production' ? ['approved'] : ['approved', 'pending'];
-  const STALE_GPS_MS = 60 * 60 * 1000; // 60 mins tolerance
   const offerRadiusKm = Math.min(
-    Math.max(Number(maxKm) || 15, 1),
+    Math.max(Number(maxKm) || 5, 0.5),
     HARD_MAX_OFFER_DISTANCE_KM,
   );
+  const excluded = new Set((excludeIds || []).map(String));
 
-  const allOnline = await FoodDeliveryPartner.find({
+  const online = await FoodDeliveryPartner.find({
     availabilityStatus: 'online',
     status: { $in: allowedStatuses },
+    lastLat: { $ne: null },
+    lastLng: { $ne: null },
+    lastLocationAt: { $gte: new Date(Date.now() - STALE_GPS_MS) },
   })
     .select('_id status lastLat lastLng lastLocationAt name')
     .lean();
 
-  if (!allOnline.length) {
-    logger.info(`[Dispatch] No online delivery partners found with status in ${JSON.stringify(allowedStatuses)}`);
-    return { restaurant: restaurant || null, partners: [] };
-  }
-
-  // Zone-first: partners currently inside the order/restaurant zone with recent GPS
-  let eligibleRiders = (allOnline || []).filter((p) => {
-    if (p.lastLat == null || p.lastLng == null) return false;
-    if (zoneDoc && !isPartnerInsideZone(p, zoneDoc)) return false;
-    return true;
-  });
-
-  // Fallback: If no strict in-zone GPS riders, use all online approved partners
-  if (eligibleRiders.length === 0) {
-    logger.info(`[Dispatch] No strict in-zone GPS riders found. Falling back to all ${allOnline.length} online approved partners.`);
-    eligibleRiders = allOnline;
-  }
-
-  let scored = [];
-  for (const p of eligibleRiders) {
-    let d = 0;
-    if (rLat != null && rLng != null && p.lastLat != null && p.lastLng != null) {
-      d = haversineKm(rLat, rLng, p.lastLat, p.lastLng);
-    }
+  const scored = [];
+  for (const p of online || []) {
+    if (excluded.has(String(p._id))) continue;
+    if (!isPartnerInsideZone(p, zoneDoc)) continue;
+    const d = haversineKm(rLat, rLng, p.lastLat, p.lastLng);
+    if (!Number.isFinite(d) || d > offerRadiusKm) continue;
     scored.push({
       partnerId: p._id,
-      distanceKm: Number.isFinite(d) && d > 0 ? Math.round(d * 10) / 10 : 1,
-      status: p.status
+      distanceKm: Math.round(d * 10) / 10,
+      status: p.status,
     });
   }
 
-  scored.sort((a, b) => (a.distanceKm || 0) - (b.distanceKm || 0));
-
-  const picked = scored.slice(0, Math.max(1, limit));
-  if (picked.length === 0) {
+  if (scored.length === 0) {
+    logger.info(
+      `[Dispatch] No online riders with fresh GPS within ${offerRadiusKm}km of restaurant ${rId} (zone ${resolvedZoneId}).`,
+    );
     return { restaurant: restaurant || null, partners: [] };
   }
+
+  scored.sort((a, b) => a.distanceKm - b.distanceKm);
+  const picked = scored.slice(0, Math.max(1, limit));
 
   const cashEligibleFinal = await filterPartnersByCashLimit(picked, {
     requiredAmount,
     allowOverLimitFallback,
   });
+  // filterPartnersByCashLimit may re-sort (over-limit fallback): keep nearest first.
+  cashEligibleFinal.sort((a, b) => (a.distanceKm || 0) - (b.distanceKm || 0));
   return { restaurant: restaurant || null, partners: cashEligibleFinal };
 }
 
@@ -255,306 +256,347 @@ export async function updateDispatchSettings(dispatchMode, adminId) {
   return { dispatchMode: mode };
 }
 
+/* ------------------------------------------------------------------ */
+/*  Auto-dispatch: offer the order to riders near the restaurant,      */
+/*  widen the circle step by step, then hand it to the admin.          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Each step offers the order to riders within `radiusKm` of the restaurant and
+ * waits `waitMs` for one of them to accept before the next step.
+ *   batch: N     -> the N nearest riders who have not been offered yet
+ *   batch: 'all' -> every rider in range (riders offered before are pinged again)
+ * If nobody accepts after the last step, the admin is alerted to assign manually.
+ * Total time before the admin alert: about 3.5 minutes.
+ */
+const DISPATCH_STEPS = [
+  { radiusKm: 3, batch: 3, waitMs: 45_000 },
+  { radiusKm: 5, batch: 5, waitMs: 45_000 },
+  { radiusKm: 8, batch: 'all', waitMs: 60_000 },
+  { radiusKm: 12, batch: 'all', waitMs: 60_000 },
+];
+/** A step that found nobody in range moves on after this, not the full wait. */
+const EMPTY_STEP_WAIT_MS = 15_000;
+/** A dispatch lock older than this is left over from a crash and is ignored. */
+const DISPATCH_LOCK_STALE_MS = 2 * 60 * 1000;
+const DISPATCHABLE_STATUSES = ['ready_for_pickup', 'ready', 'picked_up'];
+
+/**
+ * Run the next hunt step later. Uses the BullMQ queue when Redis is up, and an
+ * in-process timer otherwise, so the hunt never stalls without Redis.
+ */
+async function scheduleDispatchCheck(orderId, attempt, delayMs, huntStartedAt) {
+  const data = {
+    action: 'DISPATCH_TIMEOUT_CHECK',
+    orderMongoId: orderId,
+    orderId,
+    attempt,
+    huntStartedAt: huntStartedAt ? new Date(huntStartedAt).getTime() : null,
+  };
+  const job = await addOrderJob(data, {
+    delay: delayMs,
+    jobId: `dispatch-${orderId}-${data.huntStartedAt || 0}-${attempt}`,
+  });
+  if (job) return;
+
+  const timer = setTimeout(() => {
+    processDispatchTimeout(orderId, null, data).catch((err) =>
+      logger.error(`[Dispatch] timer step ${attempt} for ${orderId} failed: ${err?.message || err}`),
+    );
+  }, delayMs);
+  timer.unref?.();
+}
+
+/** Drop riders who already carry the maximum number of concurrent orders. */
+async function dropBusyPartners(partners = []) {
+  if (!partners.length) return [];
+  const limitDoc = await FoodDeliveryCashLimit.findOne({ isActive: true })
+    .sort({ createdAt: -1 })
+    .select('maxConcurrentOrders')
+    .lean();
+  const maxConcurrent = Math.min(5, Math.max(1, Number(limitDoc?.maxConcurrentOrders ?? 1)));
+  const ids = partners.map((p) => new mongoose.Types.ObjectId(String(p.partnerId)));
+  const activeAgg = await FoodOrder.aggregate([
+    {
+      $match: {
+        'dispatch.deliveryPartnerId': { $in: ids },
+        'dispatch.status': 'accepted',
+        orderStatus: { $in: ['preparing', 'ready_for_pickup', 'picked_up'] },
+      },
+    },
+    { $group: { _id: '$dispatch.deliveryPartnerId', count: { $sum: 1 } } },
+  ]);
+  const active = new Map((activeAgg || []).map((r) => [String(r._id), Number(r.count || 0)]));
+  return partners.filter((p) => (active.get(String(p.partnerId)) || 0) < maxConcurrent);
+}
+
+/** Socket event + push notification to each target rider. */
+async function sendOfferToPartners(order, targets) {
+  const io = getIO();
+  const payload = buildDeliverySocketPayload(order, order.restaurantId);
+  if (io) {
+    for (const p of targets) {
+      const roomName = rooms.delivery(p.partnerId);
+      const eventPayload = { ...payload, pickupDistanceKm: p.distanceKm };
+      io.to(roomName).emit('new_order', eventPayload);
+      io.to(roomName).emit('new_order_available', eventPayload);
+    }
+  }
+  try {
+    await notifyOwnersSafely(
+      targets.map((p) => ({ ownerType: 'DELIVERY_PARTNER', ownerId: String(p.partnerId) })),
+      {
+        title: '🛵 New Delivery Request!',
+        body: `New order #${order.order_id || order._id} is waiting near you. Tap to view and accept!`,
+        sound: 'default',
+        channelId: 'delivery_orders',
+        sendToAllDevices: true,
+        data: {
+          type: 'new_order',
+          orderId: order.order_id || order._id.toString(),
+          orderMongoId: order._id.toString(),
+          link: '/food/delivery',
+        },
+      },
+    );
+  } catch (err) {
+    logger.warn(`[Dispatch] push to riders failed for ${order._id}: ${err?.message || err}`);
+  }
+}
+
+/** Nobody accepted after every step: flag the order and alert the admins once. */
+async function escalateToAdmin(order) {
+  const flagged = await FoodOrder.findOneAndUpdate(
+    {
+      _id: order._id,
+      'dispatch.status': 'unassigned',
+      'dispatch.manualAssignRequired': { $ne: true },
+    },
+    { $set: { 'dispatch.manualAssignRequired': true, 'dispatch.adminAlertedAt': new Date() } },
+    { new: true },
+  ).lean();
+  if (!flagged) return;
+
+  const orderMongoId = order._id.toString();
+  const orderDisplayId = order.order_id || orderMongoId;
+  const restaurantName = order.restaurantId?.restaurantName || order.restaurantId?.name || '';
+  const offeredCount = new Set(
+    (flagged.dispatch?.offeredTo || []).map((o) => String(o.partnerId)),
+  ).size;
+  logger.warn(
+    `[Dispatch] Order ${orderMongoId} not accepted by any rider (${offeredCount} offered). Admin must assign manually.`,
+  );
+
+  const alert = {
+    orderId: orderMongoId,
+    orderMongoId,
+    orderDisplayId,
+    restaurantName,
+    offeredCount,
+    adminAlertedAt: flagged.dispatch?.adminAlertedAt,
+  };
+  const io = getIO();
+  if (io) {
+    io.to(rooms.admin()).emit('admin_dispatch_needs_manual', alert);
+    io.to(rooms.admin()).emit('admin_dispatch_updated', {
+      ...alert,
+      status: 'unassigned',
+      deliveryPartnerId: null,
+      reason: 'No delivery partner accepted',
+    });
+  }
+
+  try {
+    await notifyAdminsSafely({
+      title: '⚠️ No rider accepted the order',
+      body: `Order #${orderDisplayId}${restaurantName ? ` (${restaurantName})` : ''}: no delivery partner accepted${offeredCount ? ` after offering ${offeredCount}` : ''}. Please assign one manually.`,
+      sound: 'default',
+      channelId: 'admin_orders',
+      sendToAllDevices: true,
+      data: {
+        type: 'dispatch_manual_required',
+        orderId: orderMongoId,
+        orderMongoId,
+        link: `/admin/food/orders/all?orderId=${orderMongoId}`,
+        targetUrl: `/admin/food/orders/all?orderId=${orderMongoId}`,
+      },
+    });
+  } catch (err) {
+    logger.warn(`[Dispatch] admin push failed for ${orderMongoId}: ${err?.message || err}`);
+  }
+}
+
+/**
+ * Run one step of the auto-dispatch hunt. Called with no attempt when an order
+ * becomes ready (starts the hunt; ignored if a hunt already ran), and by the
+ * scheduled check with the next attempt number. Every step is idempotent: a
+ * duplicate or stale check finds nothing to update and does nothing.
+ */
 export async function tryAutoAssign(orderId, options = {}) {
   const settings = await getDispatchSettings();
-  if (settings.dispatchMode !== "auto") {
+  if (settings.dispatchMode !== 'auto') {
     logger.info(`tryAutoAssign: Skipping auto-assign for order ${orderId} because dispatchMode is '${settings.dispatchMode}' (manual admin assignment mode active).`);
     return null;
   }
 
-  const attempt = options.attempt || 1;
-  const lockTimeout = 55000; // 55 seconds lock interval
+  const attempt = Math.max(1, Number(options.attempt) || 1);
+  const now = Date.now();
 
-  const dispatchableStatuses = new Set([
-    'ready_for_pickup',
-    'ready',
-    'picked_up',
-  ]);
+  const stepFilter = [];
+  if (attempt === 1) {
+    stepFilter.push({
+      $or: [{ 'dispatch.huntAttempt': { $exists: false } }, { 'dispatch.huntAttempt': { $lte: 0 } }],
+    });
+  } else {
+    stepFilter.push({ 'dispatch.huntAttempt': attempt - 1 });
+    if (options.huntStartedAt) {
+      stepFilter.push({ 'dispatch.huntStartedAt': new Date(Number(options.huntStartedAt)) });
+    }
+  }
+  stepFilter.push({
+    $or: [
+      { 'dispatch.dispatchingAt': { $exists: false } },
+      { 'dispatch.dispatchingAt': null },
+      { 'dispatch.dispatchingAt': { $lt: new Date(now - DISPATCH_LOCK_STALE_MS) } },
+    ],
+  });
 
   const order = await FoodOrder.findOneAndUpdate(
     {
-      _id: new mongoose.Types.ObjectId(orderId),
+      _id: new mongoose.Types.ObjectId(String(orderId)),
       orderType: 'delivery',
-      orderStatus: { $in: Array.from(dispatchableStatuses) },
-      $or: [
-        { 'dispatch.status': 'unassigned' },
-        {
-          'dispatch.status': 'assigned',
-          'dispatch.acceptedAt': { $exists: false },
-          'dispatch.assignedAt': { $lt: new Date(Date.now() - lockTimeout) }
-        }
-      ],
-      'dispatch.dispatchingAt': { $exists: false }
+      orderStatus: { $in: DISPATCHABLE_STATUSES },
+      'dispatch.status': 'unassigned',
+      'dispatch.manualAssignRequired': { $ne: true },
+      $and: stepFilter,
     },
     {
-      $set: { 'dispatch.dispatchingAt': new Date() }
+      $set: {
+        'dispatch.dispatchingAt': new Date(now),
+        'dispatch.huntAttempt': attempt,
+        ...(attempt === 1 ? { 'dispatch.huntStartedAt': new Date(now) } : {}),
+      },
     },
-    { new: true }
+    { new: true },
   ).populate(['restaurantId', 'userId']);
 
   if (!order) {
-    logger.info(`tryAutoAssign: Skip for ${orderId} (not dispatchable, already dispatching, accepted, or multi-attempt lock active).`);
+    logger.info(`tryAutoAssign: Skip step ${attempt} for ${orderId} (accepted, not dispatchable, already hunting, or stale check).`);
     return null;
   }
 
+  const huntStartedAt = order.dispatch?.huntStartedAt;
+  let nextDelayMs = null;
   try {
-    const offeredIds = (order.dispatch?.offeredTo || []).map(o => o.partnerId.toString());
-    const paymentMethod = String(order.payment?.method || 'cash').toLowerCase();
-    const isCashOrder = paymentMethod === 'cash';
-    const requiredAmount = isCashOrder ? Number(order?.pricing?.total || 0) : 0;
-    
-    // RADIUS EXPANSION LOGIC
-    // Attempt 1: 15km, Attempt 2: 25km, Attempt 3: 40km, Attempt 4+: 60km
-    let maxKm = 15;
-    if (attempt === 2) maxKm = 25;
-    if (attempt === 3) maxKm = 40;
-    if (attempt >= 4) maxKm = 60;
-
-    const searchOptions = {
-      maxKm,
-      limit: 15,
-      requiredAmount,
-      allowOverLimitFallback: true,
-      zoneId: order.zoneId || order.restaurantId?.zoneId || null,
-    };
-    const { partners: nearbyPartners } = await listNearbyOnlineDeliveryPartners(
-      order.restaurantId,
-      searchOptions,
-    );
-
-    // Multi-order: skip riders already at concurrent capacity (one query).
-    const limitDoc = await FoodDeliveryCashLimit.findOne({ isActive: true })
-      .sort({ createdAt: -1 })
-      .select('maxConcurrentOrders')
-      .lean();
-    const maxConcurrent = Math.min(
-      5,
-      Math.max(1, Number(limitDoc?.maxConcurrentOrders ?? 1)),
-    );
-    const nearbyIds = (nearbyPartners || [])
-      .map((p) => p.partnerId || p._id)
-      .filter(Boolean)
-      .map((id) => new mongoose.Types.ObjectId(String(id)));
-
-    let activeByPartner = new Map();
-    if (nearbyIds.length > 0) {
-      const activeAgg = await FoodOrder.aggregate([
-        {
-          $match: {
-            'dispatch.deliveryPartnerId': { $in: nearbyIds },
-            'dispatch.status': 'accepted',
-            orderStatus: { $in: ['preparing', 'ready_for_pickup', 'picked_up'] },
-          },
-        },
-        { $group: { _id: '$dispatch.deliveryPartnerId', count: { $sum: 1 } } },
-      ]);
-      activeByPartner = new Map(
-        (activeAgg || []).map((row) => [String(row._id), Number(row.count || 0)]),
-      );
-    }
-
-    const partners = (nearbyPartners || []).filter((p) => {
-      const id = String(p.partnerId || p._id || '');
-      const active = activeByPartner.get(id) || 0;
-      return active < maxConcurrent;
-    });
-    
-    // TIERED ALERT LOGIC
-    // Phase 2: Broadcast to all (Attempt 3+)
-    // Phase 3: Admin Alert (Attempt 5+ or roughly 5 mins)
-    const isPhase2 = attempt >= 3;
-    const isPhase3 = attempt >= 6; // ~6 minutes (60s * 6)
-
-    if (isPhase3) {
-      logger.error(`[CRITICAL] Order ${order._id} unassigned for ${attempt} mins. Triggering Admin Alert (Phase 3).`);
-      // Notify Admin via Push (Web/Mobile)
-      try {
-        await notifyOwnersSafely(
-          [{ ownerType: 'ADMIN', ownerId: 'GLOBAL' }], // Use GLOBAL or specific admin group if defined
-          {
-            title: 'Unassigned Order Crisis!',
-            body: `Order #${order.order_id || order._id} has not been picked up for 5+ minutes. Manual intervention required!`,
-            data: { type: 'admin_alert_unassigned', orderId: order._id.toString() }
-          }
-        );
-      } catch (err) {
-        logger.warn(`Admin notification failed: ${err.message}`);
-      }
-    }
-
-    const eligible = partners.filter(p => !offeredIds.includes(p.partnerId.toString()));
-
-    if (eligible.length === 0) {
-      logger.info(`tryAutoAssign: No NEW eligible partners in ${maxKm}km for order ${order._id}. Restarting hunt...`);
-      
-      // If we ran out of new eligible partners, we might want to re-offer to everyone (Phase 2 style)
-      const io = getIO();
-      if (io && partners.length > 0) {
-        const payload = buildDeliverySocketPayload(order, order.restaurantId);
-        for (const p of partners) {
-          const roomName = rooms.delivery(p.partnerId);
-          const eventPayload = { ...payload, pickupDistanceKm: p.distanceKm };
-          io.to(roomName).emit('new_order', eventPayload);
-          io.to(roomName).emit('new_order_available', eventPayload);
-        }
-
-        const partnerTargets = partners.map(p => ({
-          ownerType: 'DELIVERY_PARTNER',
-          ownerId: String(p.partnerId || p._id)
-        }));
-        void notifyOwnersSafely(partnerTargets, {
-          title: '🛵 New Delivery Request!',
-          body: `New order #${order.order_id || order._id} available near you. Tap to accept!`,
-          sound: 'default',
-          channelId: 'delivery_orders',
-          sendToAllDevices: true,
-          data: {
-            type: 'new_order',
-            orderId: order.order_id || order._id.toString(),
-            orderMongoId: order._id.toString(),
-            link: '/food/delivery',
-          },
-        });
-      }
-
-      // Re-queue itself to keep trying
-      await addOrderJob({
-        action: 'DISPATCH_TIMEOUT_CHECK',
-        orderMongoId: order._id.toString(),
-        orderId: order._id.toString(),
-        attempt: attempt + 1
-      }, { delay: 30000 }); // Retry faster (30s) if no one found
-
+    if (attempt > DISPATCH_STEPS.length) {
+      await escalateToAdmin(order);
       return order;
     }
 
-    const io = getIO();
-    const payload = buildDeliverySocketPayload(order, order.restaurantId);
+    const step = DISPATCH_STEPS[attempt - 1];
+    const offers = order.dispatch?.offeredTo || [];
+    const offeredIds = new Set(offers.map((o) => String(o.partnerId)));
+    const rejectedIds = offers.filter((o) => o.action === 'rejected').map((o) => String(o.partnerId));
+    const isCashOrder = String(order.payment?.method || 'cash').toLowerCase() === 'cash';
 
-    const phase1Batch = eligible.slice(0, Math.min(3, eligible.length));
-    const deliveryPushPayload = {
-      title: '🛵 New Delivery Request!',
-      body: `You have an order #${order.order_id || order._id} waiting near you. Tap to view and accept!`,
-      sound: 'default',
-      channelId: 'delivery_orders',
-      sendToAllDevices: true,
-      data: {
-        type: 'new_order',
-        orderId: order.order_id || order._id.toString(),
-        orderMongoId: order._id.toString(),
-        link: '/food/delivery',
-      },
-    };
+    const { partners: nearby } = await listNearbyOnlineDeliveryPartners(order.restaurantId, {
+      maxKm: step.radiusKm,
+      limit: 50,
+      requiredAmount: isCashOrder ? Number(order?.pricing?.total || 0) : 0,
+      allowOverLimitFallback: true,
+      zoneId: order.zoneId || order.restaurantId?.zoneId || null,
+      excludeIds: rejectedIds,
+    });
+    const available = await dropBusyPartners(nearby || []);
+    const targets = step.batch === 'all'
+      ? available
+      : available.filter((p) => !offeredIds.has(String(p.partnerId))).slice(0, step.batch);
 
-    if (isPhase2) {
-      // PHASE 2 BROADCAST: Notify everyone remaining
-      logger.info(`[Phase 2] Broadcasting order ${order._id} to ${eligible.length} riders.`);
-      for (const p of eligible) {
-        const roomName = rooms.delivery(p.partnerId);
-        if (io) {
-          const eventPayload = { ...payload, pickupDistanceKm: p.distanceKm };
-          io.to(roomName).emit('new_order', eventPayload);
-          io.to(roomName).emit('new_order_available', eventPayload);
-        }
-      }
-
-      const eligibleTargets = eligible.map(p => ({
-        ownerType: 'DELIVERY_PARTNER',
-        ownerId: String(p.partnerId || p._id)
-      }));
-      if (eligibleTargets.length > 0) {
-        try {
-          await notifyOwnersSafely(eligibleTargets, deliveryPushPayload);
-        } catch (err) {
-          logger.warn(`Push broadcast failed for phase 2 riders: ${err.message}`);
-        }
-      }
-    } else {
-      // PHASE 1: Offer to top few nearby riders (avoid single-partner bottleneck).
-      const lead = phase1Batch[0];
-      if (lead) {
-        logger.info(`[Phase 1] Offering order ${order._id} to ${phase1Batch.length} riders (lead ${lead.partnerId}, ${lead.distanceKm}km)`);
-      }
-
-      for (const p of phase1Batch) {
-        const roomName = rooms.delivery(p.partnerId);
-        if (io) {
-          const eventPayload = { ...payload, pickupDistanceKm: p.distanceKm };
-          io.to(roomName).emit('new_order', eventPayload);
-          io.to(roomName).emit('new_order_available', eventPayload);
-        }
-      }
-
-      const batchTargets = phase1Batch.map(p => ({
-        ownerType: 'DELIVERY_PARTNER',
-        ownerId: String(p.partnerId || p._id)
-      }));
-      if (batchTargets.length > 0) {
-        try {
-          await notifyOwnersSafely(batchTargets, deliveryPushPayload);
-        } catch (err) {
-          logger.warn(`Push notification failed for phase 1 batch riders: ${err.message}`);
-        }
-      }
+    if (targets.length === 0) {
+      logger.info(`[Dispatch] Step ${attempt}/${DISPATCH_STEPS.length} for ${order._id}: no free rider within ${step.radiusKm}km.`);
+      nextDelayMs = EMPTY_STEP_WAIT_MS;
+      return order;
     }
 
-    const partnersToRecord = isPhase2 ? eligible : phase1Batch;
-    const offeredToEntries = partnersToRecord.map(p => ({
-      partnerId: p.partnerId,
-      at: new Date(),
-      action: 'offered',
-      allowOverLimit: Boolean(p.allowOverLimit),
-      requiredCashForOrder: Number(p.requiredCashForOrder || requiredAmount || 0),
-    }));
+    logger.info(
+      `[Dispatch] Step ${attempt}/${DISPATCH_STEPS.length} for ${order._id}: offering to ${targets.length} rider(s) within ${step.radiusKm}km (nearest ${targets[0].distanceKm}km).`,
+    );
+    await sendOfferToPartners(order, targets);
 
-    order.dispatch.status = 'unassigned';
-    order.dispatch.deliveryPartnerId = null;
-    order.dispatch.offeredTo.push(...offeredToEntries);
-    await order.save();
-
-    // Re-check in 60s
-    await addOrderJob({
-      action: 'DISPATCH_TIMEOUT_CHECK',
-      orderMongoId: order._id.toString(),
-      orderId: order._id.toString(),
-      attempt: attempt + 1
-    }, { delay: 60000 });
-
+    const newEntries = targets
+      .filter((p) => !offeredIds.has(String(p.partnerId)))
+      .map((p) => ({
+        partnerId: p.partnerId,
+        at: new Date(),
+        action: 'offered',
+        allowOverLimit: Boolean(p.allowOverLimit),
+        requiredCashForOrder: Number(p.requiredCashForOrder || 0),
+      }));
+    if (newEntries.length > 0) {
+      // $push only: never overwrite a rider who accepted meanwhile.
+      await FoodOrder.updateOne(
+        { _id: order._id },
+        { $push: { 'dispatch.offeredTo': { $each: newEntries } } },
+      );
+    }
+    nextDelayMs = step.waitMs;
+    return order;
+  } catch (err) {
+    logger.error(`[Dispatch] Step ${attempt} for ${order._id} failed: ${err?.message || err}`);
+    nextDelayMs = EMPTY_STEP_WAIT_MS;
     return order;
   } finally {
-    await FoodOrder.findByIdAndUpdate(orderId, {
-      $unset: { 'dispatch.dispatchingAt': '' },
-    });
+    await FoodOrder.updateOne({ _id: order._id }, { $unset: { 'dispatch.dispatchingAt': '' } });
+    if (nextDelayMs != null) {
+      await scheduleDispatchCheck(order._id.toString(), attempt + 1, nextDelayMs, huntStartedAt);
+    }
   }
 }
 
-
-export async function processDispatchTimeout(orderId, partnerId) {
-  const order = await FoodOrder.findById(orderId);
-  if (!order) return;
-
-  const stillAssigned = order.dispatch?.status === 'assigned' &&
-    String(order.dispatch?.deliveryPartnerId) === String(partnerId) &&
-    !order.dispatch?.acceptedAt;
-
-  if (stillAssigned) {
-    logger.info(`Dispatch timeout for partner ${partnerId} on order ${orderId}. Re-trying hunt...`);
-    const offer = order.dispatch.offeredTo.find(
-      o => String(o.partnerId) === String(partnerId) && o.action === 'offered'
-    );
-    if (offer) offer.action = 'timeout';
-
-    order.dispatch.status = 'unassigned';
-    order.dispatch.deliveryPartnerId = null;
-    await order.save();
-    
-    const attempt = (order.dispatch?.offeredTo?.length || 0) + 1;
-    await tryAutoAssign(orderId, { attempt });
-  } else if (order.dispatch?.status === 'unassigned') {
-    // If it's already unassigned (e.g. from a previous timeout), just keep hunting
-    const attempt = (order.dispatch?.offeredTo?.length || 0) + 1;
-    await tryAutoAssign(orderId, { attempt });
+/** Scheduled check: nobody accepted during the last step, so run the next one. */
+export async function processDispatchTimeout(orderId, _partnerId, data = {}) {
+  let attempt = Number(data?.attempt) || 0;
+  if (!attempt) {
+    // Jobs queued before this version carry no attempt number.
+    const current = await FoodOrder.findById(orderId).select('dispatch.huntAttempt').lean();
+    if (!current) return;
+    attempt = (Number(current.dispatch?.huntAttempt) || 0) + 1;
   }
+  await tryAutoAssign(orderId, { attempt, huntStartedAt: data?.huntStartedAt || null });
+}
+
+/** Orders flagged by escalateToAdmin that still have no rider (admin polling safety net). */
+export async function listOrdersNeedingManualAssign() {
+  const orders = await FoodOrder.find({
+    orderType: 'delivery',
+    orderStatus: { $in: DISPATCHABLE_STATUSES },
+    'dispatch.status': 'unassigned',
+    'dispatch.manualAssignRequired': true,
+  })
+    .select('order_id restaurantId dispatch.adminAlertedAt dispatch.offeredTo.partnerId')
+    .populate('restaurantId', 'restaurantName name')
+    .sort({ 'dispatch.adminAlertedAt': -1 })
+    .limit(50)
+    .lean();
+
+  return orders.map((o) => ({
+    orderId: String(o._id),
+    orderMongoId: String(o._id),
+    orderDisplayId: o.order_id || String(o._id),
+    restaurantName: o.restaurantId?.restaurantName || o.restaurantId?.name || '',
+    offeredCount: new Set((o.dispatch?.offeredTo || []).map((x) => String(x.partnerId))).size,
+    adminAlertedAt: o.dispatch?.adminAlertedAt || null,
+  }));
+}
+
+/** Clear the hunt so tryAutoAssign can start it again from step 1. */
+export function resetDispatchHunt(order) {
+  if (!order?.dispatch) return;
+  order.dispatch.huntAttempt = 0;
+  order.dispatch.huntStartedAt = undefined;
+  order.dispatch.manualAssignRequired = false;
+  order.dispatch.adminAlertedAt = undefined;
+  order.dispatch.dispatchingAt = undefined;
 }
 
 
@@ -579,7 +621,7 @@ export async function resendDeliveryNotificationRestaurant(orderId, restaurantId
   const paymentMethod = String(order.payment?.method || 'cash').toLowerCase();
   const requiredAmount = paymentMethod === 'cash' ? Number(order?.pricing?.total || 0) : 0;
   const preview = await listNearbyOnlineDeliveryPartners(order.restaurantId, {
-    maxKm: 15,
+    maxKm: DISPATCH_STEPS[DISPATCH_STEPS.length - 1].radiusKm,
     limit: 15,
     requiredAmount,
     allowOverLimitFallback: true,
@@ -589,6 +631,7 @@ export async function resendDeliveryNotificationRestaurant(orderId, restaurantId
   order.dispatch.status = 'unassigned';
   order.dispatch.deliveryPartnerId = null;
   order.dispatch.offeredTo = [];
+  resetDispatchHunt(order);
   await order.save();
 
   await tryAutoAssign(order._id);

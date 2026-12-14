@@ -155,7 +155,13 @@ const dispatchSchema = new mongoose.Schema(
             allowOverLimit: { type: Boolean, default: false },
             requiredCashForOrder: { type: Number, default: 0 }
         }],
-        dispatchingAt: { type: Date }
+        dispatchingAt: { type: Date },
+        /** Last executed step of the auto-dispatch hunt (0 = not started). */
+        huntAttempt: { type: Number, default: 0 },
+        huntStartedAt: { type: Date },
+        /** Set when no rider accepted after every auto-dispatch step: admin must assign. */
+        manualAssignRequired: { type: Boolean, default: false },
+        adminAlertedAt: { type: Date }
     },
     { _id: false }
 );

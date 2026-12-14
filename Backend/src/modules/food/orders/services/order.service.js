@@ -796,6 +796,11 @@ export async function processDispatchTimeout(orderId, partnerId, options = {}) {
     return dispatchService.processDispatchTimeout(orderId, partnerId, options);
 }
 
+/** Admin: orders no rider accepted after auto-dispatch, waiting for manual assignment. */
+export async function listOrdersNeedingManualAssign() {
+    return dispatchService.listOrdersNeedingManualAssign();
+}
+
 // ----- User: list, get, cancel -----
 export async function listOrdersUser(userId, query) {
   const { page, limit, skip } = buildPaginationOptions(query);
@@ -2410,7 +2415,8 @@ export async function assignDeliveryPartnerAdmin(
         'dispatch.status': 'assigned',
         'dispatch.deliveryPartnerId': new mongoose.Types.ObjectId(deliveryPartnerId),
         'dispatch.assignedAt': new Date(),
-        'dispatch.acceptedAt': null
+        'dispatch.acceptedAt': null,
+        'dispatch.manualAssignRequired': false
       },
       $push: {
         statusHistory: {

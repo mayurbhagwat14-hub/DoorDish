@@ -1435,6 +1435,19 @@ function showForegroundNotification(payload = {}) {
     );
     return;
   }
+  // "No rider accepted - assign manually": also rung by AdminNotificationManager.
+  if (isAdminPage && notificationType === "dispatch_manual_required") {
+    window.dispatchEvent(
+      new CustomEvent("adminPushDispatchManual", {
+        detail: {
+          orderId: payload?.data?.orderMongoId || payload?.data?.orderId || "",
+          title,
+          body,
+        },
+      }),
+    );
+    return;
+  }
 
   playPushSound(payload);
   showNotificationToast({ title, message: body });

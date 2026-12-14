@@ -858,6 +858,8 @@ export async function rejectOrderDelivery(orderId, deliveryPartnerId) {
     to: 'unassigned',
     note: 'Rejected',
   });
+  // Start the nearby-rider hunt again; this rider stays excluded ('rejected').
+  dispatchService.resetDispatchHunt(order);
   await order.save();
 
   enqueueOrderEvent('delivery_rejected', {
@@ -881,6 +883,10 @@ export async function rejectOrderDelivery(orderId, deliveryPartnerId) {
   } catch (ioErr) {
     logger.warn(`Failed emitting admin_dispatch_updated on reject: ${ioErr?.message || ioErr}`);
   }
+
+  void dispatchService.tryAutoAssign(order._id).catch((err) =>
+    logger.warn(`Re-dispatch after reject failed for ${order._id}: ${err?.message || err}`),
+  );
 
   return order.toObject();
 }

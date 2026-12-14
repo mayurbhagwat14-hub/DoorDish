@@ -424,6 +424,15 @@ export async function getOrderByIdAdminController(req, res, next) {
     }
 }
 
+export async function listOrdersNeedingManualAssignController(req, res, next) {
+    try {
+        const orders = await orderService.listOrdersNeedingManualAssign();
+        return sendResponse(res, 200, 'Orders waiting for manual delivery assignment', { orders });
+    } catch (err) {
+        next(err);
+    }
+}
+
 export async function assignDeliveryPartnerController(req, res, next) {
     try {
         const adminId = req.user?.userId;

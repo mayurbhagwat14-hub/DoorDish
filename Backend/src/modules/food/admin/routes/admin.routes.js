@@ -239,6 +239,7 @@ router.delete('/zones/:id', adminController.deleteZone);
 
 // ----- Orders -----
 router.get('/orders', orderController.listOrdersAdminController);
+router.get('/orders/needs-manual-assign', orderController.listOrdersNeedingManualAssignController);
 router.get('/orders/:orderId', orderController.getOrderByIdAdminController);
 router.delete('/orders/:orderId', orderController.deleteOrderAdminController);
 router.patch('/orders/:orderId/accept', orderController.acceptOrderAdminController);

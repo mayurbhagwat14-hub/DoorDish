@@ -650,6 +650,9 @@ export const adminAPI = {
   getSubAdminPermissionModules: () =>
     apiClient.get("/food/admin/sub-admins/permission-modules", { contextModule: "admin" }),
 
+  /** Orders no delivery partner accepted after auto-dispatch (need manual assignment). */
+  getOrdersNeedingManualAssign: () =>
+    apiClient.get("/food/admin/orders/needs-manual-assign", { contextModule: "admin" }),
   /** Orders (admin) – list, get by id, assign delivery partner */
   getOrders: (params = {}) =>
     adminCachedGet("/food/admin/orders", {
