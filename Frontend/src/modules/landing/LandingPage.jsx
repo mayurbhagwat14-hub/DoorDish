@@ -264,7 +264,10 @@ export default function LandingPage() {
       `}</style>
 
       {/* ============ HERO ============ */}
-      <section className="snap-start relative w-full min-h-[100dvh] bg-gray-950 text-white flex flex-col justify-between overflow-hidden">
+      <section
+        className="snap-start relative w-full min-h-[100dvh] bg-gray-950 text-white flex flex-col justify-between overflow-hidden"
+        style={{ backgroundImage: "radial-gradient(ellipse at 50% 35%, #7a2a0c 0%, #2a0f06 55%, #0b0b0b 100%)" }}
+      >
         <video
           className="absolute inset-0 w-full h-full object-cover scale-105"
           src="/assets/media/hero-bg-trim.mp4"
@@ -272,7 +275,7 @@ export default function LandingPage() {
           muted
           loop
           playsInline
-          preload="metadata"
+          preload="auto"
           aria-hidden="true"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/55 to-black/40" />
