@@ -1,4 +1,6 @@
 import { FoodRestaurant } from '../../restaurant/models/restaurant.model.js';
+import { FoodDeliveryPartner } from '../../delivery/models/deliveryPartner.model.js';
+import { FoodTransaction } from '../models/foodTransaction.model.js';
 import { logger } from '../../../../utils/logger.js';
 import {
   resolveOrderDistanceKm,
@@ -131,6 +133,66 @@ export async function resolveRiderEarningForDelivery({
   };
 }
 
+/** True when the rider is marked salary-based by the admin. */
+export async function isSalaryDeliveryPartner(partnerId) {
+  if (!partnerId) return false;
+  const partner = await FoodDeliveryPartner.findById(partnerId?._id || partnerId)
+    .select('payoutType')
+    .lean();
+  return partner?.payoutType === 'salary';
+}
+
+/**
+ * If the order's rider is salaried, set riderEarning to 0, give that amount back to
+ * the platform profit (order + ledger) and mark the order. The caller saves the order.
+ * Returns true when the order belongs to a salaried rider.
+ */
+async function waiveRiderEarningForSalaryPartner(order) {
+  const partnerId = order?.dispatch?.deliveryPartnerId;
+  if (!(await isSalaryDeliveryPartner(partnerId))) {
+    if (order.riderPayoutType === 'salary') {
+      // Reassigned from a salaried rider to a per-order rider: recalculate below.
+      order.riderPayoutType = 'per_order';
+      order.markModified?.('riderPayoutType');
+    }
+    return false;
+  }
+
+  const previous = Math.max(0, Number(order.riderEarning || 0));
+  order.riderPayoutType = 'salary';
+  order.markModified?.('riderPayoutType');
+  if (previous > 0) {
+    order.riderEarning = 0;
+    order.platformProfit = Math.max(0, Number(order.platformProfit || 0)) + previous;
+    order.markModified?.('riderEarning');
+    order.markModified?.('platformProfit');
+  }
+
+  try {
+    const tx = await FoodTransaction.findOne({ orderId: order._id }).select('amounts').lean();
+    const riderShare = Math.max(0, Number(tx?.amounts?.riderShare || 0));
+    if (tx && riderShare > 0) {
+      await FoodTransaction.updateOne(
+        { _id: tx._id },
+        {
+          $set: {
+            'amounts.riderShare': 0,
+            'amounts.platformNetProfit':
+              Math.max(0, Number(tx.amounts?.platformNetProfit || 0)) + riderShare,
+          },
+        },
+      );
+    }
+  } catch (err) {
+    logger.warn(`Salary rider ledger update failed for ${order._id}: ${err?.message || err}`);
+  }
+
+  if (previous > 0) {
+    logger.info(`Salary rider on order ${order._id}: riderEarning ₹${previous} -> ₹0`);
+  }
+  return true;
+}
+
 /**
  * If delivered order still has riderEarning <= 0, geocode + recalculate and patch order fields.
  * Call before finalizing delivery complete.
@@ -139,6 +201,9 @@ export async function ensureRiderEarningOnOrder(order) {
   if (!order || String(order.orderType || 'delivery') === 'takeaway') {
     return order;
   }
+
+  // Salaried riders are paid a fixed salary: no per-order earning on their orders.
+  if (await waiveRiderEarningForSalaryPartner(order)) return order;
 
   const current = Number(order.riderEarning || 0);
   if (Number.isFinite(current) && current > 0) return order;

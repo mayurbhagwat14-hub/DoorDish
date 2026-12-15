@@ -355,6 +355,13 @@ export const adminAPI = {
     }),
   getDeliveryPartnerById: (id) =>
     apiClient.get(`/food/admin/delivery/${id}`, { contextModule: "admin" }),
+  /** payoutType: 'salary' (fixed salary, earnings hidden from rider) | 'per_order' */
+  updateDeliveryPartnerPayoutType: (id, payoutType) =>
+    apiClient.patch(
+      `/food/admin/delivery/${String(id)}/payout-type`,
+      { payoutType },
+      { contextModule: "admin" },
+    ),
   approveDeliveryPartner: (id) =>
     apiClient.patch(
       `/food/admin/delivery/${String(id)}/approve`,

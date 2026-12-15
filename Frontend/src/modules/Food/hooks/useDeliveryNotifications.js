@@ -8,6 +8,7 @@ const originalSound = '/assets/media/restaurant_alert.mp3';
 import { dispatchNotificationInboxRefresh } from '@food/hooks/useNotificationInbox';
 import { useDeliveryStore, resolveOrderKey, ordersShareIdentity } from '@/modules/DeliveryV2/store/useDeliveryStore';
 import { mapOrderLocations } from '@/modules/DeliveryV2/utils/orderMapping';
+import { setRiderPayoutType } from '@/modules/DeliveryV2/hooks/useSalaryRider';
 import {
   isOrderWithinOfferRange,
   sanitizeOrderDispatchMetrics,
@@ -1228,6 +1229,11 @@ export const useDeliveryNotifications = () => {
       }
       setNewOrder(orderData);
       handleIncomingOrderAlert(orderData);
+    });
+
+    // Admin switched this rider between salary-based and per-order earning.
+    socketRef.current.on('delivery_profile_updated', (data) => {
+      if (data && 'payoutType' in data) setRiderPayoutType(data.payoutType);
     });
 
     // Same payload as new_order — also ring so retry-only offers are not silent
