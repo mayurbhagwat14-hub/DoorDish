@@ -16,6 +16,7 @@ import { ActionSlider } from '@/modules/DeliveryV2/components/ui/ActionSlider';
 import { useDeliveryStore } from '@/modules/DeliveryV2/store/useDeliveryStore';
 import { computePickupMetrics, formatPickupRouteSummary } from '@/modules/DeliveryV2/utils/pickupMetrics';
 import { toast } from 'sonner';
+import useSalaryRider from '@/modules/DeliveryV2/hooks/useSalaryRider';
 
 /** Time / distance cell — live values or locating state (shared with NewOrderModal). */
 export function PickupMetricsValue({ metrics, label, unit, className = '' }) {
@@ -52,6 +53,7 @@ export default function NewOrderCard({
   onToggleMute,
 }) {
   const riderLocation = useDeliveryStore((state) => state.riderLocation);
+  const isSalaryRider = useSalaryRider();
 
   const metrics = useMemo(
     () => computePickupMetrics(order, riderLocation),
@@ -190,7 +192,7 @@ export default function NewOrderCard({
                 metrics.isReady ? 'text-blue-600' : 'text-gray-500'
               }`}
             >
-              ₹{Number(earnings || 0).toFixed(2)} · {routeSummary}
+              {isSalaryRider ? routeSummary : `₹${Number(earnings || 0).toFixed(2)} · ${routeSummary}`}
             </p>
           </div>
         </button>

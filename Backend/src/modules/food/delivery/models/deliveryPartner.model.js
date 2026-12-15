@@ -98,6 +98,15 @@ const deliveryPartnerSchema = new mongoose.Schema(
             enum: ['online', 'offline'],
             default: 'offline'
         },
+        /**
+         * How the rider is paid. 'salary' riders get a fixed salary from the company:
+         * no per-order earning is recorded and the delivery panel hides earnings.
+         */
+        payoutType: {
+            type: String,
+            enum: ['per_order', 'salary'],
+            default: 'per_order'
+        },
         lastLocation: {
             type: { type: String, enum: ['Point'] },
             coordinates: { type: [Number] }

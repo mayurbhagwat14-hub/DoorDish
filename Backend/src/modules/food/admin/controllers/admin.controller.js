@@ -1344,6 +1344,28 @@ export async function getDeliveryPartnerById(req, res, next) {
     }
 }
 
+export async function updateDeliveryPartnerPayoutType(req, res, next) {
+    try {
+        const partner = await adminService.updateDeliveryPartnerPayoutType(
+            req.params.id,
+            String(req.body?.payoutType || '').trim()
+        );
+        if (!partner) {
+            return res.status(404).json({ success: false, message: 'Delivery partner not found' });
+        }
+        res.status(200).json({
+            success: true,
+            message:
+                partner.payoutType === 'salary'
+                    ? 'Delivery partner set to salary based'
+                    : 'Delivery partner set to per-order earning',
+            data: partner
+        });
+    } catch (error) {
+        next(error);
+    }
+}
+
 export async function approveDeliveryPartner(req, res, next) {
     try {
         logger.info(`[ADMIN-APPROVE] HTTP PATCH /delivery/${req.params.id}/approve admin=${req.user?.userId || 'unknown'}`);

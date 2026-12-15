@@ -691,8 +691,13 @@ export async function acceptOrderDelivery(orderId, deliveryPartnerId) {
 
   try {
     const before = Number(order.riderEarning || 0);
+    const beforePayoutType = order.riderPayoutType;
     await ensureRiderEarningOnOrder(order);
-    if (Number(order.riderEarning || 0) > before) {
+    // Also save when it dropped to 0 (salaried rider) or the payout type changed.
+    if (
+      Number(order.riderEarning || 0) !== before ||
+      order.riderPayoutType !== beforePayoutType
+    ) {
       await order.save();
     }
   } catch (err) {

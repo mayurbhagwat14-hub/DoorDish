@@ -35,8 +35,11 @@ import { useDeliveryStore, dedupeOrdersByIdentity } from '@/modules/DeliveryV2/s
 import { useDeliveryNotificationsContext } from '@/modules/DeliveryV2/components/DeliveryRealtimeShell';
 import useNotificationInbox from '@food/hooks/useNotificationInbox';
 import { toast } from 'sonner';
+import useSalaryRider from '@/modules/DeliveryV2/hooks/useSalaryRider';
 
 export default function DeliveryDashboardHome({ onNavigateTab }) {
+  // Salary-based riders: hide earnings/payouts, keep orders count and cash in hand.
+  const isSalaryRider = useSalaryRider();
   const navigate = useNavigate();
 
   // Zustand Store
@@ -606,8 +609,9 @@ export default function DeliveryDashboardHome({ onNavigateTab }) {
           </div>
 
           {/* Primary Metric Highlights: Dual High-Impact Cards */}
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-3">
+          <div className={`grid ${isSalaryRider ? 'grid-cols-1' : 'grid-cols-2'} gap-2.5 sm:gap-3 pt-3`}>
             {/* 1. Total Earnings */}
+            {!isSalaryRider && (
             <div className="rounded-xl sm:rounded-2xl bg-gradient-to-br from-emerald-500/10 via-teal-500/5 to-emerald-500/10 p-3 sm:p-3.5 border border-emerald-500/20 relative overflow-hidden flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
@@ -636,6 +640,7 @@ export default function DeliveryDashboardHome({ onNavigateTab }) {
                 )}
               </div>
             </div>
+            )}
 
             {/* 2. Total Completed Orders */}
             <div className="rounded-xl sm:rounded-2xl bg-gradient-to-br from-blue-500/10 via-indigo-500/5 to-blue-500/10 p-3 sm:p-3.5 border border-blue-500/20 relative overflow-hidden flex flex-col justify-between">
@@ -667,8 +672,9 @@ export default function DeliveryDashboardHome({ onNavigateTab }) {
           </div>
 
           {/* Secondary Financial Flow: Pocket Balance & Cash in Hand */}
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 mt-2.5">
+          <div className={`grid ${isSalaryRider ? 'grid-cols-1' : 'grid-cols-2'} gap-2.5 sm:gap-3 mt-2.5`}>
             {/* Pocket Balance Card */}
+            {!isSalaryRider && (
             <div
               onClick={() => handleTabJump('pocket')}
               className="bg-slate-50/90 hover:bg-slate-100/90 rounded-xl sm:rounded-2xl p-3 sm:p-3.5 border border-slate-200/70 cursor-pointer active:scale-[0.98] transition-all"
@@ -690,6 +696,7 @@ export default function DeliveryDashboardHome({ onNavigateTab }) {
                 <ChevronRight className="w-3 h-3 inline shrink-0" />
               </p>
             </div>
+            )}
 
             {/* Cash in Hand & Cash Limit Gauge */}
             <div className="bg-slate-50/90 rounded-xl sm:rounded-2xl p-3 sm:p-3.5 border border-slate-200/70">
@@ -782,7 +789,7 @@ export default function DeliveryDashboardHome({ onNavigateTab }) {
               <div className="min-w-0 flex-1">
                 <h4 className="text-[11.5px] sm:text-xs font-extrabold text-slate-900 truncate">Pocket Hub</h4>
                 <p className="text-[9.5px] sm:text-[10px] text-slate-500 truncate">
-                  ₹{Number(wallet.pocketBalance || 0).toFixed(0)} payout
+                  {isSalaryRider ? 'Cash & deposits' : `₹${Number(wallet.pocketBalance || 0).toFixed(0)} payout`}
                 </p>
               </div>
             </button>
@@ -922,6 +929,7 @@ export default function DeliveryDashboardHome({ onNavigateTab }) {
                       </div>
                     </div>
 
+                    {!isSalaryRider && (
                     <div className="text-right shrink-0">
                       <span className="text-xs sm:text-sm font-black text-emerald-600 block">
                         +₹{earning.toFixed(2)}
@@ -930,6 +938,7 @@ export default function DeliveryDashboardHome({ onNavigateTab }) {
                         Rider Earning
                       </span>
                     </div>
+                    )}
                   </div>
                 );
               })}

@@ -8,6 +8,7 @@ import { deliveryAPI } from '@food/api';
 import { toast } from 'sonner';
 import useDeliveryBackNavigation from '../hooks/useDeliveryBackNavigation';
 import { Skeleton } from '@food/components/ui/skeleton';
+import useSalaryRider from '@/modules/DeliveryV2/hooks/useSalaryRider';
 
 const HISTORY_PREFS_KEY = 'delivery_trip_history_prefs_v1';
 
@@ -45,6 +46,7 @@ const loadHistoryPrefs = () => {
  */
 export const HistoryV2 = () => {
   const goBack = useDeliveryBackNavigation();
+  const isSalaryRider = useSalaryRider();
   const savedPrefs = useMemo(() => loadHistoryPrefs(), []);
   const [activeTab, setActiveTab] = useState(() => {
     const tab = String(savedPrefs?.activeTab || 'daily').toLowerCase();
@@ -192,6 +194,7 @@ export const HistoryV2 = () => {
                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Your delivery milestones</p>
             </div>
           </div>
+          {!isSalaryRider && (
           <button onClick={() => setShowBonusModal(true)} className="w-9 h-9 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-600 border border-emerald-200 relative active:scale-95 transition-all cursor-pointer shadow-xs">
              <Gift className="w-4.5 h-4.5" />
              {bonusTransactions.length > 0 && (
@@ -200,6 +203,7 @@ export const HistoryV2 = () => {
                 </span>
              )}
           </button>
+          )}
        </div>
 
        {/* 2. Selection Tabs */}
@@ -274,12 +278,14 @@ export const HistoryV2 = () => {
                    {loading ? <Skeleton className="h-7 w-24" /> : `₹${metrics.cod.toFixed(2)}`}
                 </h3>
              </div>
+             {!isSalaryRider && (
              <div className="text-right">
                 <p className="text-[10px] font-black uppercase tracking-wider text-emerald-700 mb-0.5">Earnings</p>
                 <h3 className="text-xl sm:text-2xl font-black text-slate-900 min-h-[1.75rem] flex items-center justify-end">
                    {loading ? <Skeleton className="h-7 w-24" /> : `₹${metrics.earnings.toFixed(2)}`}
                 </h3>
              </div>
+             )}
           </div>
 
           {/* Trip List */}
@@ -325,7 +331,7 @@ export const HistoryV2 = () => {
                              </span>
                          </div>
 
-                         <div className="grid grid-cols-3 gap-4 pt-4 border-t border-gray-50">
+                         <div className={`grid ${isSalaryRider ? 'grid-cols-2' : 'grid-cols-3'} gap-4 pt-4 border-t border-gray-50`}>
                              <div>
                                 <p className="text-[11px] font-medium text-gray-400 mb-1">Time</p>
                                 <p className="text-sm font-bold text-gray-950">{trip.time || '--:--'}</p>
@@ -334,10 +340,12 @@ export const HistoryV2 = () => {
                                 <p className="text-[11px] font-medium text-gray-400 mb-1">COD</p>
                                 <p className="text-sm font-bold text-gray-950">₹{collection.toFixed(2)}</p>
                              </div>
+                             {!isSalaryRider && (
                              <div className="text-right">
                                 <p className="text-[11px] font-medium text-gray-400 mb-1">Earning</p>
                                 <p className="text-sm font-bold text-gray-950">₹{payout.toFixed(2)}</p>
                              </div>
+                             )}
                          </div>
                       </div>
                    );

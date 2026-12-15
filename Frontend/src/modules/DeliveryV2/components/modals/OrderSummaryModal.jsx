@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { CheckCircle, ArrowRight, Wallet, Star } from 'lucide-react';
+import useSalaryRider from '@/modules/DeliveryV2/hooks/useSalaryRider';
 
 /**
  * OrderSummaryModal - Ported to Original White/Green Theme.
@@ -8,6 +9,7 @@ import { CheckCircle, ArrowRight, Wallet, Star } from 'lucide-react';
  */
 export const OrderSummaryModal = ({ order, onDone }) => {
   const earnings = order?.earnings || order?.riderEarning || (order?.orderAmount * 0.1) || 0;
+  const isSalaryRider = useSalaryRider();
 
   return (
     <div className="fixed inset-0 z-[160] overflow-y-auto bg-[#15498b]">
@@ -25,6 +27,7 @@ export const OrderSummaryModal = ({ order, onDone }) => {
           <h1 className="text-white text-4xl sm:text-5xl font-black mb-2 tracking-tight drop-shadow-lg" style={{ textShadow: '0 2px 8px rgba(0,0,0,0.25)' }}>Well Done!</h1>
           <p className="text-white text-base sm:text-lg mb-8 sm:mb-12 font-semibold drop-shadow" style={{ textShadow: '0 1px 4px rgba(0,0,0,0.2)' }}>Trip completed successfully.</p>
 
+          {!isSalaryRider && (
           <div className="bg-white rounded-3xl p-5 sm:p-8 mb-8 sm:mb-12 shadow-2xl text-gray-900 border border-white/20">
             <div className="flex items-center justify-center gap-2 mb-2">
               <Star className="w-4 h-4 text-orange-400 fill-orange-400" />
@@ -39,6 +42,7 @@ export const OrderSummaryModal = ({ order, onDone }) => {
               <span>Transferred to Wallet</span>
             </div>
           </div>
+          )}
 
           <button 
             onClick={onDone}

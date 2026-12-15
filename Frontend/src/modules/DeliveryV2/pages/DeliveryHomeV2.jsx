@@ -36,6 +36,7 @@ import { getHaversineDistance, calculateETA, calculateHeading } from '@/modules/
 import { useCompanyName } from "@food/hooks/useCompanyName";
 import { useNavigate } from 'react-router-dom';
 import useNotificationInbox from "@food/hooks/useNotificationInbox";
+import useSalaryRider from "@/modules/DeliveryV2/hooks/useSalaryRider";
 
 /** Minimal bottom-sheet popup (Restored from legacy FeedNavbar) */
 function BottomPopup({ isOpen, onClose, title, children }) {
@@ -69,6 +70,7 @@ function BottomPopup({ isOpen, onClose, title, children }) {
  */
 export default function DeliveryHomeV2({ tab = 'home' }) {
   const navigate = useNavigate();
+  const isSalaryRider = useSalaryRider();
   const { isOnline, toggleOnline, riderLocation, acceptedOrders, focusedOrderId, orderSessions, setRiderLocation, setAcceptedOrders, setCapacity, setFocusedOrder, updateOrderSession, updateTripStatus, removeAcceptedOrder, newOrders, removeNewOrder } = useDeliveryStore();
   const activeOrder = useDeliveryStore((state) => state.getFocusedOrder());
   const tripStatus = useDeliveryStore((state) => state.getFocusedTripStatus());
@@ -1371,7 +1373,7 @@ export default function DeliveryHomeV2({ tab = 'home' }) {
               <div className="min-w-0">
                 <span className="text-[10px] font-bold uppercase tracking-widest text-orange-400 block">New Order Offer Available</span>
                 <span className="text-xs font-bold text-white truncate block">
-                  ₹{Number(currentNewOrder.earnings || currentNewOrder.riderEarning || (currentNewOrder.orderAmount ? currentNewOrder.orderAmount * 0.1 : 0)).toFixed(2)} • {currentNewOrder.restaurantName || 'Restaurant'}
+                  {isSalaryRider ? '' : `₹${Number(currentNewOrder.earnings || currentNewOrder.riderEarning || (currentNewOrder.orderAmount ? currentNewOrder.orderAmount * 0.1 : 0)).toFixed(2)} • `}{currentNewOrder.restaurantName || 'Restaurant'}
                 </span>
               </div>
             </div>

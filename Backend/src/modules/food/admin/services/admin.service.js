@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { ValidationError, NotFoundError } from '../../../../core/auth/errors.js';
 import { logger } from '../../../../utils/logger.js';
+import { getIO, rooms } from '../../../../config/socket.js';
 import { FoodRestaurant } from '../../restaurant/models/restaurant.model.js';
 import { FoodDeliveryPartner } from '../../delivery/models/deliveryPartner.model.js';
 import { DeliverySupportTicket } from '../../delivery/models/supportTicket.model.js';
@@ -4978,6 +4979,7 @@ export async function getDeliveryPartners(query) {
         status: doc.status,
         availabilityStatus: doc.availabilityStatus || 'offline',
         isOnline: doc.availabilityStatus === 'online',
+        payoutType: doc.payoutType === 'salary' ? 'salary' : 'per_order',
         totalOrders: countsMap.get(String(doc._id)) || 0,
         rating: ratingMap.get(String(doc._id))?.avg || 0,
         totalRatings: ratingMap.get(String(doc._id))?.count || 0,
@@ -5705,6 +5707,35 @@ export async function getDeliverymanReviews(query = {}) {
     }));
 
     return { reviews, total, page, limit };
+}
+
+/**
+ * Set how a delivery partner is paid: 'salary' (fixed salary, no per-order earning,
+ * earnings hidden in the delivery panel) or 'per_order'. Applies to orders the
+ * rider accepts from now on; earlier earnings are left as they are.
+ */
+export async function updateDeliveryPartnerPayoutType(id, payoutType) {
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) return null;
+    if (!['salary', 'per_order'].includes(payoutType)) {
+        throw new ValidationError("payoutType must be 'salary' or 'per_order'");
+    }
+    const updated = await FoodDeliveryPartner.findByIdAndUpdate(
+        id,
+        { $set: { payoutType } },
+        { new: true, runValidators: true }
+    )
+        .select('_id name phone payoutType')
+        .lean();
+    if (updated) {
+        logger.info(`[ADMIN] Delivery partner ${id} payoutType set to ${payoutType}`);
+        try {
+            const io = getIO();
+            io?.to(rooms.delivery(id)).emit('delivery_profile_updated', { payoutType });
+        } catch {
+            /* the panel also reads payoutType from the profile API */
+        }
+    }
+    return updated;
 }
 
 export async function approveDeliveryPartner(id) {

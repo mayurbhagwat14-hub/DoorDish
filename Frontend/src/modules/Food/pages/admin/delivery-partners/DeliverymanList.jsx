@@ -37,6 +37,7 @@ export default function DeliverymanList() {
   const [editValues, setEditValues] = useState({ pocketBalance: "", cashInHand: "" })
   const [savingDeliveryId, setSavingDeliveryId] = useState(null)
   const [deletingDeliveryId, setDeletingDeliveryId] = useState(null)
+  const [savingPayoutTypeId, setSavingPayoutTypeId] = useState(null)
   const [sortConfig, setSortConfig] = useState({ key: null, direction: "asc" })
   const [visibleColumns, setVisibleColumns] = useState({
     si: true,
@@ -49,6 +50,7 @@ export default function DeliverymanList() {
     cashInHand: true,
     remainingCashLimit: true,
     availabilityStatus: true,
+    payoutType: true,
     actions: true,
   })
 
@@ -329,6 +331,7 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
       cashInHand: true,
       remainingCashLimit: true,
       availabilityStatus: true,
+      payoutType: true,
       actions: true,
     })
   }
@@ -344,7 +347,33 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
     cashInHand: "Cash In Hand",
     remainingCashLimit: "Remaining Cash Limit",
     availabilityStatus: "Availability Status",
+    payoutType: "Pay Type",
     actions: "Actions",
+  }
+
+  // Salary-based riders get no per-order earning and never see earnings in the delivery app.
+  const handlePayoutTypeChange = async (deliveryman, payoutType) => {
+    const id = deliveryman?._id
+    if (!id || payoutType === (deliveryman.payoutType || "per_order")) return
+    const confirmText =
+      payoutType === "salary"
+        ? `Set ${deliveryman.name || "this delivery partner"} as SALARY based?\n\nNo per-order earning will be recorded for orders they accept from now on, and earnings will be hidden in their delivery app.`
+        : `Set ${deliveryman.name || "this delivery partner"} back to PER-ORDER earning?\n\nOrders they accept from now on will earn per-order payout again.`
+    if (!window.confirm(confirmText)) return
+    try {
+      setSavingPayoutTypeId(id)
+      const response = await adminAPI.updateDeliveryPartnerPayoutType(id, payoutType)
+      if (!response?.data?.success) {
+        toast.error(response?.data?.message || "Failed to update pay type")
+        return
+      }
+      setDeliverymen((prev) => prev.map((dm) => (dm._id === id ? { ...dm, payoutType } : dm)))
+      toast.success(response?.data?.message || "Pay type updated")
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to update pay type")
+    } finally {
+      setSavingPayoutTypeId(null)
+    }
   }
 
   const startEditingWallet = (deliveryman) => {
@@ -677,6 +706,11 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
                         </div>
                       </th>
                     )}
+                    {visibleColumns.payoutType && (
+                      <th className="px-6 py-4 text-left text-[10px] font-bold text-slate-700 uppercase tracking-wider whitespace-nowrap">
+                        Pay Type
+                      </th>
+                    )}
                     {visibleColumns.actions && (
                       <th className="px-6 py-4 text-center text-[10px] font-bold text-slate-700 uppercase tracking-wider">Action</th>
                     )}
@@ -812,6 +846,24 @@ availableCashLimit: deliveryman.availableCashLimit || 0,
                                 </span>
                               </span>
                             </div>
+                          </td>
+                        )}
+                        {visibleColumns.payoutType && (
+                          <td className="px-6 py-4 whitespace-nowrap">
+                            <select
+                              value={dm.payoutType === "salary" ? "salary" : "per_order"}
+                              disabled={savingPayoutTypeId === dm._id}
+                              onChange={(e) => handlePayoutTypeChange(dm, e.target.value)}
+                              className={`text-xs font-semibold rounded-lg border px-2 py-1.5 cursor-pointer disabled:opacity-50 ${
+                                dm.payoutType === "salary"
+                                  ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                                  : "border-slate-300 bg-white text-slate-700"
+                              }`}
+                              title="Salary based riders do not see earnings in the delivery app"
+                            >
+                              <option value="per_order">Per Order</option>
+                              <option value="salary">Salary Based</option>
+                            </select>
                           </td>
                         )}
                         {visibleColumns.actions && (

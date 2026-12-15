@@ -10,9 +10,11 @@ import { useDeliveryStore } from '@/modules/DeliveryV2/store/useDeliveryStore';
 import { computePickupMetrics } from '@/modules/DeliveryV2/utils/pickupMetrics';
 import { PickupMetricsValue } from '@/modules/DeliveryV2/components/orders/NewOrderCard';
 import { toast } from 'sonner';
+import useSalaryRider from '@/modules/DeliveryV2/hooks/useSalaryRider';
 
 export const NewOrderModal = ({ order, onAccept, onReject, onMinimize, isMuted = false, onToggleMute }) => {
   const { riderLocation } = useDeliveryStore();
+  const isSalaryRider = useSalaryRider();
 
   const metrics = useMemo(
     () => computePickupMetrics(order, riderLocation),
@@ -157,6 +159,9 @@ export const NewOrderModal = ({ order, onAccept, onReject, onMinimize, isMuted =
             <span className="text-[9.5px] font-black uppercase tracking-wider text-orange-600 bg-orange-100/70 px-2 py-0.5 rounded-full inline-block mb-1 border border-orange-200/50">
               Incoming Request {order.orderId ? `#${order.orderId}` : ''}
             </span>
+            {isSalaryRider ? (
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">New Delivery</h2>
+            ) : (
             <div className="flex items-baseline gap-1">
               <span className="text-sm font-black text-emerald-600">₹</span>
               <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
@@ -164,6 +169,7 @@ export const NewOrderModal = ({ order, onAccept, onReject, onMinimize, isMuted =
               </h2>
               <span className="text-[10px] text-slate-500 font-bold ml-1 uppercase">Rider Payout</span>
             </div>
+            )}
           </div>
 
           {onToggleMute && (

@@ -5,6 +5,7 @@ import {
   mapDeliveryPhaseToTripStatus,
   useDeliveryStore,
 } from '@/modules/DeliveryV2/store/useDeliveryStore';
+import useSalaryRider from '@/modules/DeliveryV2/hooks/useSalaryRider';
 
 const phaseLabel = (order, session) => {
   const tripStatus = session?.tripStatus || mapDeliveryPhaseToTripStatus(order);
@@ -23,6 +24,7 @@ const phaseLabel = (order, session) => {
 };
 
 export default function AcceptedOrderCard({ order, focused = false, onSelect }) {
+  const isSalaryRider = useSalaryRider();
   const orderId = resolveOrderKey(order);
   const session = useDeliveryStore((state) =>
     orderId ? state.orderSessions[orderId] : null,
@@ -94,7 +96,7 @@ export default function AcceptedOrderCard({ order, focused = false, onSelect }) 
               <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${phase.color}`}>
                 {phase.text}
               </span>
-              {Number(earnings) > 0 && (
+              {!isSalaryRider && Number(earnings) > 0 && (
                 <span className="text-xs font-extrabold text-emerald-700">
                   ₹{Number(earnings).toFixed(2)}
                 </span>

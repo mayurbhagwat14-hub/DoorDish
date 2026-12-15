@@ -29,6 +29,11 @@ import { CreateSupportTicketV2 } from './pages/help/CreateSupportTicketV2';
 import { ViewSupportTicketV2 } from './pages/help/ViewSupportTicketV2';
 import ShowIdCardV2 from './pages/help/ShowIdCardV2';
 import { PocketDetailsV2 } from './pages/pocket/PocketDetailsV2';
+import useSalaryRider from './hooks/useSalaryRider';
+
+/** Earnings pages are not shown to salary-based riders: send them to the Pocket hub. */
+const EarningsOnly = ({ children }) =>
+  useSalaryRider() ? <Navigate to="/food/delivery/pocket" replace /> : children;
 import { ProfileDetailsV2 } from './pages/profile/ProfileDetailsV2';
 import { MyReviewsV2 } from './pages/profile/MyReviewsV2';
 import TermsAndConditionsV2 from './pages/TermsAndConditionsV2';
@@ -107,13 +112,13 @@ const DeliveryV2Router = () => {
           <Route path="help/tickets/:ticketId" element={<ViewSupportTicketV2 />} />
           <Route path="help/id-card" element={<ShowIdCardV2 />} />
           {/* Financial Deep-Pages */}
-          <Route path="pocket/payout" element={<PayoutV2 />} />
-          <Route path="pocket/statement" element={<PocketStatementV2 />} />
-          <Route path="pocket/deductions" element={<DeductionStatementV2 />} />
+          <Route path="pocket/payout" element={<EarningsOnly><PayoutV2 /></EarningsOnly>} />
+          <Route path="pocket/statement" element={<EarningsOnly><PocketStatementV2 /></EarningsOnly>} />
+          <Route path="pocket/deductions" element={<EarningsOnly><DeductionStatementV2 /></EarningsOnly>} />
           <Route path="pocket/limit-settlement" element={<LimitSettlementV2 />} />
-          <Route path="pocket/balance" element={<PocketBalanceV2 />} />
+          <Route path="pocket/balance" element={<EarningsOnly><PocketBalanceV2 /></EarningsOnly>} />
           <Route path="pocket/cash-limit" element={<CashLimitInfoV2 />} />
-          <Route path="pocket/details" element={<PocketDetailsV2 />} />
+          <Route path="pocket/details" element={<EarningsOnly><PocketDetailsV2 /></EarningsOnly>} />
           <Route path="earnings" element={<Navigate to="/food/delivery/pocket/details" replace />} />
         </Route>
 

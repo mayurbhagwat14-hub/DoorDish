@@ -14,9 +14,12 @@ import { formatCurrency } from '@food/utils/currency';
 import { initRazorpayPayment } from "@food/utils/razorpay";
 import { getCompanyNameAsync } from "@food/utils/businessSettings";
 import { Skeleton } from '@food/components/ui/skeleton';
+import useSalaryRider from '@/modules/DeliveryV2/hooks/useSalaryRider';
 
 export const PocketV2 = () => {
   const navigate = useNavigate();
+  // Salary-based riders only see company cash (cash limit, deposit, settlement).
+  const isSalaryRider = useSalaryRider();
   const [loading, setLoading] = useState(true);
   const [walletState, setWalletState] = useState({
     totalBalance: 0,
@@ -325,9 +328,10 @@ export const PocketV2 = () => {
           </div>
           <div>
             <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight leading-tight">Pocket & Wallet</h1>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Earnings & Settlements</p>
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{isSalaryRider ? 'Cash & Settlements' : 'Earnings & Settlements'}</p>
           </div>
         </div>
+        {!isSalaryRider && (
         <button
           onClick={() => navigate('/food/delivery/pocket/details')}
           className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs border border-slate-200/60 active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 shadow-xs"
@@ -335,10 +339,11 @@ export const PocketV2 = () => {
           <History className="w-3.5 h-3.5 text-slate-500" />
           <span>Passbook</span>
         </button>
+        )}
       </div>
 
       {/* ─── 1. BANK DETAILS VERIFICATION BANNER ─── */}
-      {!loading && !walletState.bankDetailsFilled && (
+      {!isSalaryRider && !loading && !walletState.bankDetailsFilled && (
         <div className="bg-amber-500/10 border-b border-amber-500/20 px-3.5 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 bg-amber-500 text-white rounded-xl flex items-center justify-center shrink-0 shadow-xs">
@@ -361,6 +366,7 @@ export const PocketV2 = () => {
       {/* ─── 2. MAIN WALLET COCKPIT ─── */}
       <main className="max-w-lg mx-auto px-3 sm:px-4 pt-3.5 space-y-3 w-full">
         {/* Weekly Earnings Card */}
+        {!isSalaryRider && (
         <div 
           onClick={() => navigate('/food/delivery/pocket/details')}
           className="rounded-2xl sm:rounded-3xl bg-white p-4.5 sm:p-5 shadow-[0_3px_20px_rgba(0,0,0,0.04)] border border-slate-200/80 text-center transition-all active:scale-[0.99] cursor-pointer"
@@ -376,9 +382,10 @@ export const PocketV2 = () => {
             <ChevronRight className="w-3.5 h-3.5 inline" />
           </p>
         </div>
+        )}
 
         {/* ─── 3. EARNINGS GUARANTEE OFFER (LIVE PROGRESS RINGS) ─── */}
-        {hasActiveOffer && (
+        {!isSalaryRider && hasActiveOffer && (
           <div className="rounded-2xl sm:rounded-3xl bg-white shadow-[0_3px_20px_rgba(0,0,0,0.04)] border border-slate-200/80 overflow-hidden">
             <div className="bg-slate-900 p-3.5 sm:p-4 text-white flex items-center justify-between gap-2">
               <div className="min-w-0">
@@ -443,6 +450,7 @@ export const PocketV2 = () => {
         {/* ─── 4. POCKET BALANCES & LIMITS HUB ─── */}
         <div className="rounded-2xl sm:rounded-3xl bg-white shadow-[0_3px_20px_rgba(0,0,0,0.04)] border border-slate-200/80 overflow-hidden divide-y divide-slate-100">
           {/* Pocket Balance Item */}
+          {!isSalaryRider && (
           <button 
             type="button"
             onClick={() => navigate('/food/delivery/pocket/balance')}
@@ -464,6 +472,7 @@ export const PocketV2 = () => {
               <ChevronRight className="w-4 h-4 text-slate-300" />
             </div>
           </button>
+          )}
 
           {/* Available Cash Limit Item */}
           <button 
@@ -512,6 +521,7 @@ export const PocketV2 = () => {
 
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
             {/* Last Payout */}
+            {!isSalaryRider && (
             <div 
               onClick={() => navigate('/food/delivery/pocket/payout')}
               className="bg-white p-3.5 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-200/70 shadow-xs active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between"
@@ -527,6 +537,7 @@ export const PocketV2 = () => {
               </div>
               <p className="text-[9px] text-slate-500 font-semibold mt-2 truncate">{walletState.payoutPeriod}</p>
             </div>
+            )}
 
             {/* Limit Settlement */}
             <div 
@@ -543,6 +554,7 @@ export const PocketV2 = () => {
               <p className="text-[9px] text-slate-400 font-semibold mt-2">Manage limit</p>
             </div>
 
+            {!isSalaryRider && (<>
             {/* Deduction List */}
             <div 
               onClick={() => navigate('/food/delivery/pocket/deductions')}
@@ -572,6 +584,7 @@ export const PocketV2 = () => {
               </div>
               <p className="text-[9px] text-slate-400 font-semibold mt-2">Transaction log</p>
             </div>
+            </>)}
           </div>
         </section>
       </main>
