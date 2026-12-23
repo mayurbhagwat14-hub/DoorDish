@@ -1935,6 +1935,7 @@ export default function RestaurantOnboarding() {
             className="bg-white text-sm"
             placeholder="Area / Sector / Locality*"
           />
+          {/* Editable city input for all service zones */}
           <Input
             value={step1.location?.city || ""}
             onChange={(e) =>
