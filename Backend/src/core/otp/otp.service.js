@@ -10,16 +10,18 @@ const generateOtpCode = () => {
     return String(code);
 };
 
+const SMS_FAILED_MESSAGE = 'We could not send the OTP. Please try again.';
+
 /**
  * Sends SMS via SMS India Hub API
  * @param {string} phone - 10-digit mobile number (will be prefixed with 91)
  * @param {string} otp
  */
 const sendSmsViaIndiaHub = async (phone, otp) => {
+    const maskedPhone = `******${normalizePhoneForOtp(phone).slice(-4)}`;
     try {
-        // Normalize phone: strip non-digits, ensure 91 country code prefix
-        const digits = String(phone || '').replace(/\D/g, '');
-        const msisdn = digits.startsWith('91') ? digits : `91${digits}`;
+        // Always 91 + last 10 digits (10-digit numbers can themselves start with 91)
+        const msisdn = `91${normalizePhoneForOtp(phone)}`;
 
         // EXACT DLT TEMPLATE approved on DLT & SMS India Hub:
         // "Welcome to the ##var## powered by Appzeto.Your OTP for registration is ##var##.BGADEC"
@@ -27,7 +29,9 @@ const sendSmsViaIndiaHub = async (phone, otp) => {
         const message = `Welcome to the ${appName} powered by Appzeto.Your OTP for registration is ${otp}.BGADEC`;
 
         // SMS India Hub HTTP GET API — query param names are case-sensitive per SOP
-        const url = new URL('http://cloud.smsindiahub.in/vendorsms/pushsms.aspx');
+        // SMS_INDIA_HUB_URL can point to a Cloudflare Worker relay when the server is blocked
+        const baseUrl = String(process.env.SMS_INDIA_HUB_URL || '').trim() || 'https://cloud.smsindiahub.in';
+        const url = new URL('/vendorsms/pushsms.aspx', baseUrl);
         url.searchParams.append('APIKey', config.smsApiKey);
         url.searchParams.append('sid', config.smsSenderId);
         url.searchParams.append('msisdn', msisdn);
@@ -41,37 +45,25 @@ const sendSmsViaIndiaHub = async (phone, otp) => {
             url.searchParams.append('DLT_TE_ID', config.smsDltTemplateId);
         }
 
-        logger.info(`[SMS] Sending OTP to ${msisdn} via SMS India Hub...`);
-        const response = await fetch(url.toString());
+        const response = await fetch(url.toString(), { signal: AbortSignal.timeout(20000) });
         const resultText = await response.text();
-        logger.info(`[SMS] Raw response for ${msisdn}: ${resultText}`);
 
-        // SMS India Hub often returns HTTP 200 OK even for errors — check response body
+        // SMS India Hub can return HTTP 200 for refusals; only ErrorCode 000 means accepted
         let parsed = null;
-        try { parsed = JSON.parse(resultText); } catch (_) { /* plain text response is OK */ }
+        try { parsed = JSON.parse(resultText); } catch (_) { /* plain text means an error */ }
 
-        if (parsed && parsed.ErrorCode && parsed.ErrorCode !== '000') {
-            const errMsg = `SMS India Hub ERROR for ${phone}: [${parsed.ErrorCode}] ${parsed.ErrorMessage || resultText}`;
-            logger.error(errMsg);
-            // eslint-disable-next-line no-console
-            console.error(`❌ [SMS ERROR] ${errMsg}`);
-            if (parsed.ErrorCode === '006') {
-                // eslint-disable-next-line no-console
-                console.error('❌ [SMS ERROR] ErrorCode 006 = DLT Template mismatch. The message text must EXACTLY match your registered TRAI DLT template: Welcome to the ##var## powered by Appzeto.Your OTP for registration is ##var##.BGADEC');
-            }
-            throw new ValidationError(`SMS gateway error: ${parsed.ErrorMessage || 'Failed to deliver OTP SMS'}`);
-        } else if (!response.ok) {
-            logger.error(`SMS API HTTP error for ${phone}: ${response.status} – ${resultText}`);
-            throw new ValidationError(`SMS gateway HTTP error (${response.status})`);
-        } else {
-            logger.info(`✅ SMS sent successfully to ${msisdn}`);
+        if (!response.ok || parsed?.ErrorCode !== '000') {
+            logger.error(`[SMS] Not accepted for ${maskedPhone}: HTTP ${response.status}, code ${parsed?.ErrorCode || 'none'}`);
+            throw new ValidationError(SMS_FAILED_MESSAGE);
         }
+        logger.info(`[SMS] Accepted for ${maskedPhone}`);
     } catch (error) {
         if (error instanceof ValidationError) {
             throw error;
         }
-        logger.error(`Error sending SMS to ${phone}: ${error.message}`);
-        throw new ValidationError(`Failed to send SMS: ${error.message}`);
+        // Log only the error type: the request URL contains the API key and OTP
+        logger.error(`[SMS] Request failed for ${maskedPhone}: ${error?.cause?.code || error?.name || 'unknown'}`);
+        throw new ValidationError(SMS_FAILED_MESSAGE);
     }
 };
 
@@ -252,6 +244,7 @@ export const createOrUpdateOtp = async (phone) => {
             await sendSmsViaIndiaHub(phone, otp);
         } else {
             logger.warn('No SMS provider is enabled (MSG91_ENABLED and SMS_HUB_ENABLED are both false/missing).');
+            throw new ValidationError(SMS_FAILED_MESSAGE);
         }
     }
 

@@ -424,7 +424,7 @@ export const verifyRestaurantOtpAndLogin = async (phone, otp, fcmToken, platform
   const isDeleted = existingRestaurant && existingRestaurant.status === "deleted";
   const preserveOtp = isDeleted && !confirmAction;
 
-  console.log(`[DEBUG] Restaurant OTP Login Attempt: phone=${phone}, otp=${otp}, confirmAction=${confirmAction}`);
+  console.log(`[DEBUG] Restaurant OTP Login Attempt: phone=******${String(phone).slice(-4)}, confirmAction=${confirmAction}`);
   const result = await verifyOtp(phone, otp, preserveOtp);
   if (!result.valid) {
     throw new AuthError(result.reason || "OTP verification failed");
