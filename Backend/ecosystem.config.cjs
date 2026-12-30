@@ -17,7 +17,7 @@ module.exports = {
       max_memory_restart: '1G',
       env: {
         NODE_ENV: 'production',
-        PORT: 5000,
+        PORT: 5020,
         SOCKET_SEPARATE_SERVER: 'true',
       },
     },
@@ -31,7 +31,7 @@ module.exports = {
       restart_delay: 5000,
       env: {
         NODE_ENV: 'production',
-        SOCKET_PORT: 5001,
+        SOCKET_PORT: 5021,
       },
     },
     {
